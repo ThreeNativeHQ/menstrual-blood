@@ -4,8 +4,8 @@
 **Priority:** P2 — the UI works only inside BloodVolt today, and ThreeBlood has no UI (AC-2).
 **Complexity:** 9 (HIGH)
 **Owner:** João
-**Depends on:** PRD-037, PRD-038
-**Release:** [v0.3.0](../../releases/v0.3.0.md)
+**Depends on:** PRD-037, PRD-038, PRD-039
+**Release:** [v0.4.0](../../releases/v0.4.0.md)
 **Lane:** Opus 5.6 high, branch `ui-package`. Follow the [lane rules](../../releases/v1.0.0.md#lane-rules).
 
 ## TLDR
@@ -161,4 +161,4 @@ Rules that keep the consumer's work small:
 - **Duplicate work:** `pkg/ui` of Blood is larger and maintained by others. If it passes the check of Phase 1, only the classes, the `.uxml` reader and the Unity names stay ours.
 - **C libraries in a package:** it is not proven that a Blood package can bring Yoga for each target without work for the consumer. Phase 1 tries it first.
 - **Listeners:** the build makes a call for each script method (`tools/lower`). ThreeBlood apps have no such scripts, so they use a function or a lambda.
-- **Open UI work:** PRD-039 edits the same files. Merge one of them before the other starts.
+- **Open UI work:** PRD-039 edits the same files, so it merges first.
