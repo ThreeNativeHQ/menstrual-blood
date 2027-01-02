@@ -122,7 +122,13 @@ const setter = m => 'set' + m[0].toUpperCase() + m.slice(1)
 function present(g, m, has) {
   const type = spelled(g.name), member = type + '.' + (RENAMED[m] ?? m), info = g.info[m]
   if (g.kind === 'enum') { const values = has.get(type)?.values; return g.values.every(v => values?.has(v) || has.has(type + '.' + v)) }
-  if (!has.has(member)) return m === 'new' && g.kind === 'struct' && has.has(type)
+  if (!has.has(member)) {
+    // Blood has an event as two functions, such as addClicked and removeClicked.
+    if (info.k === 'event') return ['add', 'remove'].every(verb => has.has(`${type}.${verb}${m[0].toUpperCase()}${m.slice(1)}`))
+    // An element of UI Toolkit that Blood has takes the members of its base, such as Button.text from TextElement.
+    if (g.module === 'UIElements' && has.has(type) && g.base && m !== 'new' && !info.st) return present({ ...g, name: 'UIElements.' + g.base, base: '' }, m, has)
+    return m === 'new' && g.kind === 'struct' && has.has(type)
+  }
   if (has.get(member)?.field || !info.w || info.k === 'method') return true
   return has.has(type + '.' + (m === 'this[]' ? 'set_Item' : setter(m)))
 }

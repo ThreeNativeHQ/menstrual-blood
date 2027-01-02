@@ -36,6 +36,9 @@ function tool() {
     assert.match(missing('Rigidbody2D'), /\bAddForce\b/)
     assert.equal(missing('Rigidbody'), '', 'a complete type is not in the list')
     assert.doesNotMatch(missing('UIElements.VisualElement'), /\bInsert\b/)
+    // An event is addClicked and removeClicked in Blood, and Button has the text of TextElement.
+    assert.match(missing('UIElements.Button'), /\bclickable\b/)
+    assert.doesNotMatch(missing('UIElements.Button'), /\b(clicked|text)\b/)
     const elements = join(dir, 'src/ui/elements.blood'), ui = readFileSync(elements, 'utf8')
     const less = ui.replace(/^pub fn VisualElement\.Insert\(.*$/m, line => line.replace('pub fn', 'fn'))
     assert.notEqual(less, ui)
