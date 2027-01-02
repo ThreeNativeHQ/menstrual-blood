@@ -24,7 +24,10 @@ runs:
           tools/codecs/.cache
           tools/meshopt/.cache
           tools/yoga/.cache
-        key: threeblood-${{ hashFiles('tools/threeblood.version', 'tools/lower/*.blood', 'tools/lower/build', 'tools/box3d/build', 'tools/recast/build', 'tools/codecs/build', 'tools/meshopt/build', 'tools/yoga/build', 'tools/libraries', 'tools/link-c') }}
+        key: threeblood-${{ hashFiles('tools/threeblood.version', 'tools/box3d/build', 'tools/recast/build', 'tools/codecs/build', 'tools/meshopt/build', 'tools/yoga/build') }}-${{ hashFiles('tools/lower/*.blood', 'tools/lower/build', 'tools/libraries', 'tools/link-c') }}
+        # A change of the compiler scripts alone keeps the rest: tools/lower/build finds its own program by the hash of its source,
+        # and the tests build it when it is missing. A new version of a library or of ThreeBlood starts from nothing.
+        restore-keys: threeblood-${{ hashFiles('tools/threeblood.version', 'tools/box3d/build', 'tools/recast/build', 'tools/codecs/build', 'tools/meshopt/build', 'tools/yoga/build') }}-
     - name: Restore the Playwright browser
       id: playwright
       uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
@@ -47,8 +50,9 @@ runs:
         npx playwright install --with-deps --only-shell chromium
         tools/setup
         .tools/threeblood/tools/acl/build
+    # A pull request with a part of the cache does not save it again: one copy is 1 GB, and the limit of the repository is 10 GB.
     - name: Build the caches of the tests
-      if: steps.threeblood.outputs.cache-hit != 'true'
+      if: steps.threeblood.outputs.cache-matched-key == '' || github.ref == 'refs/heads/main' && steps.threeblood.outputs.cache-hit != 'true'
       shell: bash
       run: |
         work=$(mktemp -d)
@@ -63,7 +67,7 @@ runs:
         path: ${{ runner.temp }}/llvm
         key: llvm-23.1.7-${{ hashFiles('tools/llvm') }}
     - name: Save ThreeBlood and the build caches
-      if: steps.threeblood.outputs.cache-hit != 'true'
+      if: steps.threeblood.outputs.cache-matched-key == '' || github.ref == 'refs/heads/main' && steps.threeblood.outputs.cache-hit != 'true'
       uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
       with:
         path: |
@@ -74,7 +78,7 @@ runs:
           tools/codecs/.cache
           tools/meshopt/.cache
           tools/yoga/.cache
-        key: threeblood-${{ hashFiles('tools/threeblood.version', 'tools/lower/*.blood', 'tools/lower/build', 'tools/box3d/build', 'tools/recast/build', 'tools/codecs/build', 'tools/meshopt/build', 'tools/yoga/build', 'tools/libraries', 'tools/link-c') }}
+        key: threeblood-${{ hashFiles('tools/threeblood.version', 'tools/box3d/build', 'tools/recast/build', 'tools/codecs/build', 'tools/meshopt/build', 'tools/yoga/build') }}-${{ hashFiles('tools/lower/*.blood', 'tools/lower/build', 'tools/libraries', 'tools/link-c') }}
     - name: Save the Playwright browser
       if: steps.playwright.outputs.cache-hit != 'true'
       uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3

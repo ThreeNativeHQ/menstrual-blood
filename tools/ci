@@ -2,6 +2,7 @@
 // tools/ci tests [part/parts]   Runs each test/*.mjs that does not need Unity, a graphics card or a quiet PC.
 // tools/ci picture   Runs the picture of the smoke scene and the check that each missing feature fails it.
 // tools/ci speed   Runs the counts of the smoke scene and the comparison of the merge base with this commit.
+// tools/ci scope   Prints code=false when a pull request changes only text that no test reads, and code=true in every other case.
 // Prints one line for each test with its result and seconds, the end of the log of a failed test, and exits 1 when one failed.
 import { spawnSync } from 'node:child_process'
 import { closeSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync } from 'node:fs'
@@ -41,8 +42,39 @@ const skip = {
   'release': 'clones the repository and repeats the setup',
 }
 
+// The seconds of each long run on a runner of GitHub. They only share the work evenly between the parts of the matrix:
+// a run without a number counts as 60 s. Take new numbers from the lines of a green run.
+const seconds = {
+  'cli starter': 440, 'assets game': 153, 'assets web': 152, 'assets ktx2': 215, bridge: 377, 'cli single': 306, 'cli run': 298, 'ui example': 275, 'app-settings web': 261, render: 314,
+  canvas: 266, single: 257, lights: 294, objects: 258, 'cli scaffold': 239, workers: 220, input: 209, textures: 187, 'first-use': 165,
+  'cli test move': 169, 'app-settings linux': 169, build: 165, mesh: 133, 'ui changes': 142, 'cli errors': 119, 'frameTiming browser': 123,
+  'cli test web': 132, 'light-events': 107, 'cli test cases': 108, probes: 95, 'cli test isolation': 111, 'ui still': 88, game: 97,
+  testing: 82, 'ui dense': 91, 'cli test hang': 90, 'cli test linux': 72, physics: 76, animation: 32, scripts: 33, 'cli test discovery': 33,
+  'ui unused': 30, forms: 23, 'cli check': 21, 'cli test types': 21, definitions: 16, shorthand: 19, audio: 20, realtime: 19, 'ui unity': 17,
+  particles: 17, 'ui listeners': 16, 'ui tailwind': 12, 'mesh-forms': 11, language: 10, threads: 9, 'texture-forms': 8, 'ui check': 6,
+  'ui classes': 5, math: 6, 'ui text': 5, 'ui yoga': 4, 'cli api': 4, 'ui compare': 3, 'gpu-lock': 2, 'speed round': 1, naming: 1,
+  // The parts of pull request 12.
+  'bridge handle': 123, 'bridge kept': 210, 'bridge scenes': 329, 'mesh clones': 113, 'mesh holders': 121, 'mesh crowd': 158, 'mesh loaded': 260, 'mesh data': 96,
+}
+const cost = run => seconds[run.join(' ')] ?? 60
+
+// A slow part is not a failed one, so it keeps a longer limit than the 900 s of the other parts.
+// `cli starter` took 558.7 s with ThreeBlood v1.8.0, and the 600 s limit stopped it with v1.9.0.
+const limits = { 'cli starter': 1200000 }
+
+// The longest run first, each to the part with the least work so far.
+function share(runs, count) {
+  const shares = Array.from({ length: count }, () => ({ work: 0, runs: [] }))
+  for (const run of [...runs].sort((a, b) => cost(b) - cost(a))) {
+    const least = shares.reduce((a, b) => b.work < a.work ? b : a)
+    least.runs.push(run)
+    least.work += cost(run)
+  }
+  return shares.map(one => one.runs)
+}
+
 function usage() {
-  console.error('usage: tools/ci tests [part/parts] | picture | speed')
+  console.error('usage: tools/ci tests [part/parts] | picture | speed | scope')
   process.exit(2)
 }
 
@@ -58,7 +90,7 @@ function tests(arg) {
   for (const name of names) if (skip[name]) console.log(`skip ${name}: ${skip[name]}`)
   const runnable = names.filter(name => !skip[name])
   const runs = runnable.flatMap(name => parts[name]?.map(part => [name, ...part.split(' ')]) ?? [[name]])
-  const chosen = part ? runs.filter((_, i) => i % part[1] === part[0] - 1) : runs
+  const chosen = part ? share(runs, part[1])[part[0] - 1] : runs
   const dir = mkdtempSync(join(tmpdir(), 'ci-'))
   const start = performance.now()
   let failed = 0
@@ -68,7 +100,7 @@ function tests(arg) {
       const log = join(dir, name + '.log')
       const fd = openSync(log, 'w')
       const began = performance.now()
-      const result = spawnSync(process.execPath, [join('test', test + '.mjs'), ...args], { cwd: root, stdio: ['ignore', fd, fd], timeout: 900000 })
+      const result = spawnSync(process.execPath, [join('test', test + '.mjs'), ...args], { cwd: root, stdio: ['ignore', fd, fd], timeout: limits[name] ?? 900000 })
       closeSync(fd)
       const seconds = ((performance.now() - began) / 1000).toFixed(1)
       if (result.status === 0) {
@@ -87,6 +119,21 @@ function tests(arg) {
   }
   console.log(`tests: ${chosen.length - failed} passed, ${failed} failed, ${names.length - runnable.length} skipped, ${((performance.now() - start) / 1000).toFixed(1)} s`)
   process.exitCode = failed ? 1 : 0
+}
+
+// Text that no test and no build reads. README.md, docs/api, docs/language.md and docs/sculpt.md are not here: tests read them.
+const text = /^(docs\/(PRDs|releases|images|performance)\/.*|(CHARTER|CLAUDE|AGENTS|CONTRIBUTING)\.md|\.github\/(ISSUE_TEMPLATE\/.*|pull_request_template\.md))$/
+
+function scope() {
+  let files = []
+  // The checkout of a pull request is a merge commit, and its first parent is main.
+  if (process.env.GITHUB_EVENT_NAME === 'pull_request') {
+    const diff = spawnSync('git', ['diff', '--name-only', '--no-renames', '-z', 'HEAD^1', 'HEAD'], { cwd: root, encoding: 'utf8' })
+    if (diff.status !== 0) throw Error(diff.stderr)
+    files = diff.stdout.split('\0').filter(Boolean)
+  }
+  console.error(files.join('\n'))
+  console.log(`code=${files.length === 0 || !files.every(file => text.test(file))}`)
 }
 
 function picture() {
@@ -128,6 +175,7 @@ function speed() {
 
 const [command, arg, ...rest] = process.argv.slice(2)
 if (command === 'tests' && rest.length === 0) tests(arg)
+else if (command === 'scope' && arg === undefined) scope()
 else if (command === 'picture' && arg === undefined) picture()
 else if (command === 'speed' && arg === undefined) speed()
 else usage()

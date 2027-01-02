@@ -22,6 +22,7 @@ An open plan is in the folder of its subject. A finished or rejected one moves t
 | [052](tools/PRD-052-stricter-game-tests.md) | `tools/` | Game tests that catch more, and a stats line with draw calls | [v0.3.0](../releases/v0.3.0.md) | 040, 045 | Sonnet 5.6 high |
 | [053](tools/PRD-053-record-and-replay.md) | `tools/` | Record a game session and play it again | [v0.4.0](../releases/v0.4.0.md) | 052 | Opus 5.6 high |
 | [054](tools/PRD-054-inspect-a-running-game.md) | `tools/` | Agents read and change a running game | [v0.4.0](../releases/v0.4.0.md) | 015, 040 | Opus 5.6 high |
+| [058](tools/PRD-058-fast-ci.md) | `tools/` | In progress · GitHub checks are fast, and `main` takes only green code | [v0.2.0](../releases/v0.2.0.md) | 030 | Opus 5.6 high |
 
 The folders: `performance/` has speed and threads, `unity-api/` has Unity names and their behavior, `assets/` has files and how a game loads them, `tools/` has the `engine` command, tests and the download. 046 (v0.2.0) and 056 are still beside this file. The pull request of 046 moves it to `done/`, and 056 follows after the open pull requests, so that none of them gets a conflict.
 
