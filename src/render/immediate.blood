@@ -254,7 +254,7 @@ fn renderSize(t:RenderTexture) -> Vector2 {
 fn renderTargetRect(s:RenderImmediate) -> Rect {
     let t=renderDestination(s)
     if s.viewport is .Some(rect) { if t.id==s.viewportTarget { return rect } }
-    if s.camera.id!=0 && t.id==s.camera.renderTarget().id { return s.camera.pixelRect() }
+    if s.camera.id!=0 && t.id==s.camera.renderTarget().id { return s.camera.area() }
     let size=renderSize(t)
     Rect.new(0.0,0.0,size.x,size.y)
 }
@@ -271,7 +271,7 @@ fn renderNow(mut s:RenderImmediate,slot:u64,view:RenderView) {
     let size=renderSize(dest)
     // WebGPU counts rows from the top.
     let top=size.y-rect.y-rect.height
-    let target=textureCameraTarget(dest,Rect.new(rect.x,top,rect.width,rect.height))
+    let target=if dest.id==0 { dynamicPlace(s.camera,rect) } else { textureCameraTarget(dest,Rect.new(rect.x,top,rect.width,rect.height)) }
     ThreeBlood.renderer().edit { r =>
         let previous=r.getRenderTarget()
         let before=three.Vector4.new(0.0,0.0,0.0,0.0)
@@ -293,6 +293,7 @@ fn renderNow(mut s:RenderImmediate,slot:u64,view:RenderView) {
         if dest.id==0 { r.setViewport(before.x,before.y,before.z,before.w) }
         r.setRenderTarget(previous)
     }
+    if dest.id==0 { dynamicBack() }
     material.setWireframe(wire)
     material.setSide(side)
 }

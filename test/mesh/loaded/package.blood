@@ -1,0 +1,7 @@
+Package {
+    name: "loaded"
+    src: "."
+    entry: "loaded.root"
+    deps: [Dep { name: "UnityEngine", caps: [] }]
+    caps: []
+}

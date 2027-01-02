@@ -1,0 +1,137 @@
+// The twin of test/network/unity/Streams.cs and Endpoints.cs, as JSON with the same names.
+namespace game
+pub fn root() {}
+pub fn RuntimeInitializeOnLoadMethod() {}
+
+fn list(items: Vec<str>) -> str { "[${std.text.join(items, ",")}]" }
+fn bytes(data: Vec<u8>) -> str {
+    let items: Vec<str> = []
+    for b in data { items.push("$b") }
+    list(items)
+}
+fn quoted(text: str) -> str { std.json.encode(text) }
+fn write(mut out: str, name: str, value: str) { out.push("${if out == "{" { "" } else { "," }}\n${quoted(name)}:$value") }
+fn written(w: DataStreamWriter) -> str { "[${w.Length},${w.LengthInBits},${w.Capacity},${w.HasFailedWrites}]" }
+fn read(r: DataStreamReader) -> str { "[${r.GetBytesRead()},${r.GetBitsRead()},${r.Length},${r.HasFailedReads}]" }
+fn real(v: f64) -> str { if v == 0.0 && 1.0 / v < 0.0 { "-0.0" } else if v > 1e300 { "\"Infinity\"" } else { "$v" } }
+
+fn streams(mut out: str) {
+    let w = DataStreamWriter.new(256, Allocator.Temp)
+    write(mut out, "stream empty", written(w))
+    let done: Vec<str> = []
+    done.push("${w.WriteByte(0)}"); done.push("${w.WriteByte(255)}"); done.push("${w.WriteShort(-2)}"); done.push("${w.WriteShort(-32768)}"); done.push("${w.WriteUShort(65534)}")
+    done.push("${w.WriteInt(-3)}"); done.push("${w.WriteInt(-2147483648)}"); done.push("${w.WriteUInt(4000000000)}"); done.push("${w.WriteLong(-4)}"); done.push("${w.WriteLong(std.i64.MIN)}")
+    done.push("${w.WriteULong(std.u64.MAX - 1)}"); done.push("${w.WriteFloat(1.5)}"); done.push("${w.WriteFloat(-0.0)}"); done.push("${w.WriteFloat(std.f32.INFINITY)}")
+    done.push("${w.WriteDouble(-2.25)}"); done.push("${w.WriteBytes([7u8, 8, 9])}"); done.push("${w.WriteBytes([])}")
+    done.push("${w.WriteShortNetworkByteOrder(-2)}"); done.push("${w.WriteUShortNetworkByteOrder(258)}"); done.push("${w.WriteIntNetworkByteOrder(-3)}"); done.push("${w.WriteUIntNetworkByteOrder(16909060)}")
+    write(mut out, "stream done", list(done))
+    write(mut out, "stream bytes", bytes(w.AsNativeArray()))
+    write(mut out, "stream state", written(w))
+
+    let r = DataStreamReader.new(w.AsNativeArray())
+    write(mut out, "read start", read(r))
+    write(mut out, "read small", "[${r.ReadByte()},${r.ReadByte()},${r.ReadShort()},${r.ReadShort()},${r.ReadUShort()},${r.ReadInt()},${r.ReadInt()},${r.ReadUInt()}]")
+    write(mut out, "read long", "[\"${r.ReadLong()}\",\"${r.ReadLong()}\",\"${r.ReadULong()}\"]")
+    write(mut out, "read real", "[${real(r.ReadFloat().to_f64())},${real(r.ReadFloat().to_f64())},${real(r.ReadFloat().to_f64())},${real(r.ReadDouble())}]")
+    let three = Vec.filled(3, 0u8)
+    r.ReadBytes(mut three)
+    write(mut out, "read bytes", bytes(three))
+    write(mut out, "read network", "[${r.ReadShortNetworkByteOrder()},${r.ReadUShortNetworkByteOrder()},${r.ReadIntNetworkByteOrder()},${r.ReadUIntNetworkByteOrder()}]")
+    write(mut out, "read state", read(r))
+
+    let s = DataStreamReader.new([1u8, 2, 3])
+    write(mut out, "end int", "[${s.ReadInt()},${read(s)}]")
+    write(mut out, "end short", "[${s.ReadShort()},${read(s)}]")
+    write(mut out, "end long", "[\"${s.ReadLong()}\",\"${s.ReadULong()}\",${read(s)}]")
+    write(mut out, "end float", "[${real(s.ReadFloat().to_f64())},${real(s.ReadDouble())},${read(s)}]")
+    write(mut out, "end byte", "[${s.ReadByte()},${read(s)}]")
+    write(mut out, "end more", "[${s.ReadByte()},${s.ReadUShort()},${s.ReadUInt()},${read(s)}]")
+    let two: Vec<u8> = [5, 6]
+    s.ReadBytes(mut two)
+    write(mut out, "end bytes", "[${bytes(two)},${read(s)}]")
+    let part = DataStreamReader.new([1u8, 2, 3])
+    let four: Vec<u8> = [9, 9, 9, 9]
+    part.ReadBytes(mut four)
+    write(mut out, "end part", "[${bytes(four)},${read(part)},${part.ReadByte()}]")
+
+    let k = DataStreamReader.new([1u8, 2, 3, 4])
+    k.SeekSet(2)
+    write(mut out, "seek", "[${k.ReadByte()},${read(k)}]")
+    k.SeekSet(0)
+    write(mut out, "seek back", "[${k.ReadShort()},${read(k)}]")
+    k.SeekSet(9)
+    write(mut out, "seek far", "[${k.ReadByte()},${read(k)}]")
+
+    let f = DataStreamWriter.new(5, Allocator.Temp)
+    write(mut out, "full", "[${f.WriteInt(1)},${f.WriteShort(2)},${written(f)}]")
+    write(mut out, "full then byte", "[${f.WriteByte(3)},${f.WriteByte(4)},${written(f)},${bytes(f.AsNativeArray())}]")
+    write(mut out, "full bytes", "[${f.WriteBytes([1u8])},${f.WriteBytes([])},${f.WriteLong(1)},${f.WriteFloat(1)},${written(f)}]")
+    f.Clear()
+    write(mut out, "full clear", "[${written(f)},${f.WriteByte(5)},${bytes(f.AsNativeArray())}]")
+
+    write(mut out, "default", "[${(DataStreamWriter {}).IsCreated},${(DataStreamReader {}).IsCreated},${w.IsCreated},${k.IsCreated}]")
+    let zero = DataStreamWriter.new(0, Allocator.Temp)
+    write(mut out, "zero writer", "[${zero.IsCreated},${zero.WriteByte(1)},${zero.Length},${zero.Capacity},${zero.HasFailedWrites}]")
+    write(mut out, "little", "[${DataStreamWriter.IsLittleEndian},${DataStreamReader.IsLittleEndian}]")
+}
+
+fn family(f: NetworkFamily) -> str { match f { .Invalid => "Invalid", .Ipv4 => "Ipv4", .Ipv6 => "Ipv6", .Custom => "Custom" } }
+fn row(e: NetworkEndpoint) -> str {
+    // The Editor throws for the port of an endpoint that is not valid. Here it is 0.
+    let port = if e.IsValid { "${e.Port}" } else { "\"InvalidOperationException\"" }
+    "[${quoted(e.ToString())},${quoted(e.Address)},$port,${quoted(family(e.Family))},${e.IsValid},${e.IsAny},${e.IsLoopback}]"
+}
+fn endpoints(mut out: str) {
+    write(mut out, "endpoint default", row(NetworkEndpoint {}))
+    write(mut out, "endpoint any", row(NetworkEndpoint.AnyIpv4))
+    write(mut out, "endpoint any6", row(NetworkEndpoint.AnyIpv6))
+    write(mut out, "endpoint loopback", row(NetworkEndpoint.LoopbackIpv4))
+    write(mut out, "endpoint loopback6", row(NetworkEndpoint.LoopbackIpv6))
+    write(mut out, "endpoint port", row(NetworkEndpoint.LoopbackIpv4.WithPort(9000)))
+    for text in ["127.0.0.1", "10.1.2.3", "0.0.0.0", "255.255.255.255", "256.0.0.1", "1.2.3", "1.2.3.4.5", "", " 1.2.3.4", "01.2.3.4", "localhost", "example.com", "1.2.3.4:5", "::1", "::", "2001:db8::1", "2001:DB8:0:0:1:0:0:1", "fe80::1:2:3:4", "1:2:3:4:5:6:7:8", "1:2:3", "::ffff:1.2.3.4", "[::1]"] {
+        let e = NetworkEndpoint {}
+        let ok = NetworkEndpoint.TryParse(text, 7777, mut e)
+        write(mut out, "endpoint try $text", "[$ok,${row(e)}]")
+    }
+    write(mut out, "endpoint parse", "[${row(NetworkEndpoint.Parse("192.168.0.7", 80))},${row(NetworkEndpoint.Parse("nobody", 80))}]")
+    write(mut out, "endpoint equal", "[${NetworkEndpoint.Parse("127.0.0.1", 5) == NetworkEndpoint.LoopbackIpv4.WithPort(5)},${NetworkEndpoint.Parse("127.0.0.1", 5) == NetworkEndpoint.Parse("127.0.0.1", 6)},${NetworkEndpoint.Parse("127.0.0.1", 5) != NetworkEndpoint.Parse("127.0.0.2", 5)}]")
+}
+
+fn kind(t: NetworkEvent.Type) -> str { match t { .Empty => "Empty", .Data => "Data", .Connect => "Connect", .Disconnect => "Disconnect" } }
+// What the driver says without a connection, and its numbers.
+fn numbers(mut out: str) {
+    write(mut out, "reasons", "[\"Default=${DisconnectReason.Default}\",\"Timeout=${DisconnectReason.Timeout}\",\"MaxConnectionAttempts=${DisconnectReason.MaxConnectionAttempts}\",\"ClosedByRemote=${DisconnectReason.ClosedByRemote}\",\"AuthenticationFailure=${DisconnectReason.AuthenticationFailure}\",\"ProtocolError=${DisconnectReason.ProtocolError}\",\"HostNotFound=${DisconnectReason.HostNotFound}\"]")
+    write(mut out, "codes", "[\"Success=${StatusCode.Success}\",\"NetworkSocketError=${StatusCode.NetworkSocketError}\",\"NetworkReceiveQueueFull=${StatusCode.NetworkReceiveQueueFull}\",\"NetworkSendHandleInvalid=${StatusCode.NetworkSendHandleInvalid}\",\"NetworkDriverParallelForErr=${StatusCode.NetworkDriverParallelForErr}\",\"NetworkSendQueueFull=${StatusCode.NetworkSendQueueFull}\",\"NetworkPacketOverflow=${StatusCode.NetworkPacketOverflow}\",\"NetworkStateMismatch=${StatusCode.NetworkStateMismatch}\",\"NetworkVersionMismatch=${StatusCode.NetworkVersionMismatch}\",\"NetworkIdMismatch=${StatusCode.NetworkIdMismatch}\"]")
+    let client = NetworkDriver.Create()
+    let reliable = client.CreatePipeline(typeof(ReliableSequencedPipelineStage))
+    let plain = client.CreatePipeline(typeof(NullPipelineStage))
+    write(mut out, "driver", "[${client.IsCreated},${(NetworkDriver {}).IsCreated},${NetworkPipeline {} == NetworkPipeline.Null},${reliable == plain},${reliable == NetworkPipeline.Null}]")
+    let none = NetworkConnection {}
+    let writer = DataStreamWriter {}
+    let reader = DataStreamReader {}
+    let from = NetworkConnection {}
+    write(mut out, "none", "[${none.IsCreated},${quoted(name(client.GetConnectionState(none)))},${client.Disconnect(none)},${client.BeginSend(none, mut writer)},${writer.IsCreated},${quoted(kind(client.PopEventForConnection(none, mut reader)))}]")
+    let first = client.PopEvent(mut from, mut reader)
+    write(mut out, "empty", "[\"${kind(first)} ${reader.Length}\",${from.IsCreated},${from == none}]")
+    client.Dispose()
+    write(mut out, "disposed", "${client.IsCreated}")
+}
+
+pub struct Give {}
+pub struct GiveStatics { at: u64 = 0 }
+// The address of a length and the text, in one buffer for all calls, so that the test itself takes no memory.
+fn give(text: str) -> u64 {
+    if Give.at == 0 { Give.at = std.web.cells<u64>(65536) }
+    let at = Give.at
+    std.web.store<u32>(at, text.len.to_u32())
+    for i: u64 in 0..text.len { std.web.store<u8>(at + 4 + i, text.byte(i)) }
+    at
+}
+@export("unity") pub fn unity() -> u64 {
+    RuntimeInitializeOnLoadMethod()
+    let out = "{"
+    streams(mut out)
+    endpoints(mut out)
+    numbers(mut out)
+    give("$out\n}")
+}

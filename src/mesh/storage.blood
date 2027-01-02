@@ -24,6 +24,8 @@ struct MeshState {
     lods: Vec<Vec<MeshLodRange>> = Vec.new()
     lodCount: i32 = 1
     lodCurve: Mesh_LodSelectionCurve = Mesh_LodSelectionCurve {}
+    // The drawn levels (levels.blood). A copy of a mesh starts without them.
+    levels: MeshLevels = MeshLevels {}
     bounds: Bounds = Bounds {}
     metrics: [f32; 8] = [1.0f32; 8]
     bindposes: Vec<Matrix4x4> = Vec.new()

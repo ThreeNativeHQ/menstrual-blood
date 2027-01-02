@@ -52,7 +52,7 @@ Checked on 2026-12-31:
 ## Non-Goals
 
 - `PanelSettings` and `ProgressBar`.
-- Text input with the phone keyboard ([PRD-039](../PRD-039-touch-controls.md)).
+- Text input with the phone keyboard ([PRD-039](../unity-api/PRD-039-touch-controls.md)).
 - USS files, CSS grid, transitions, drag and drop.
 - UI in the 3D world.
 - uGUI and IMGUI.

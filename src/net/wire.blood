@@ -1,0 +1,125 @@
+// The protocol "wire v1" between a game and its server. Each frame has 8 bytes in big-endian order and then its payload:
+// the version 1, the kind, the channel (2 bytes) and the length of the payload (4 bytes). HELLO goes out and WELCOME comes
+// back. Then each reliable channel gets one BIND and one BOUND, in ascending order. After that there is only DATA.
+// Each value that comes from the server is checked here, because a server is not part of the game.
+namespace UnityEngine
+
+const NET_HELLO: u32 = 1
+const NET_WELCOME: u32 = 2
+const NET_BIND: u32 = 3
+const NET_BOUND: u32 = 4
+const NET_DATA: u32 = 16
+const NET_HEADER: u64 = 8
+const NET_HANDSHAKE_BYTES: u64 = 4096
+// What this client asks for. The server can give less.
+const NET_MESSAGE_BYTES: u64 = 65536
+const NET_QUEUE_BYTES: u64 = 1048576
+const NET_DATAGRAMS: u64 = 256
+
+fn netFrame(kind: u32, channel: u32, payload: Vec<u8>) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity<u8>(NET_HEADER + payload.len())
+    out.push(1u8)
+    out.push(kind.to_u8())
+    out.push((channel >> 8).to_u8())
+    out.push((channel & 255).to_u8())
+    let length = payload.len()
+    for i: u64 in 0..4 { out.push(((length >> ((3 - i) * 8)) & 255).to_u8()) }
+    for b in payload { out.push(b) }
+    out
+}
+
+@derive(Copy) struct NetHead { kind: u32, channel: u32, length: u64 }
+// The header at `at`, which has all its 8 bytes. None for a frame that no wire v1 server sends.
+fn netHead(bytes: Vec<u8>, at: u64) -> Option<NetHead> {
+    let kind = bytes[at + 1].to_u32()
+    let channel = bytes[at + 2].to_u32() * 256 + bytes[at + 3].to_u32()
+    let length: u64 = 0
+    for i: u64 in 4..8 { length = length * 256 + bytes[at + i].to_u64() }
+    if bytes[at] != 1 || !(kind == NET_DATA || (kind >= NET_HELLO && kind <= NET_BOUND)) { return .None }
+    if kind == NET_DATA && channel == 0 { return .None }
+    .Some(NetHead { kind, channel, length })
+}
+
+@derive(std.Json) struct NetChannel { id: u32, delivery: str }
+@derive(std.Json) struct NetHello {
+    applicationProtocol: str
+    credential: str
+    channels: Vec<NetChannel>
+    maxReliableMessageBytes: u64
+    maxQueuedReliableBytes: u64
+    maxQueuedDatagrams: u64
+}
+@derive(std.Json) @std.Json(deny_unknown_fields) struct NetWelcome {
+    applicationProtocol: str
+    sessionId: str
+    channels: Vec<NetWelcomeChannel>
+    maxReliableMessageBytes: u64
+    maxQueuedReliableBytes: u64
+    maxQueuedDatagrams: u64
+}
+@derive(std.Json) @std.Json(deny_unknown_fields) struct NetWelcomeChannel { id: u32, delivery: str }
+
+fn netDelivery(reliable: bool) -> str { if reliable { "reliable-ordered" } else { "unreliable" } }
+// Channel 1 is the first of `channels`, which says for each one whether it is reliable.
+fn netHello(protocol: str, credential: str, channels: Vec<bool>) -> Vec<u8> {
+    let rows: Vec<NetChannel> = []
+    for i: u64 in 0..channels.len() { rows.push(NetChannel { id: i.to_u32() + 1, delivery: netDelivery(channels[i]) }) }
+    let text = std.json.encode(NetHello {
+        applicationProtocol: protocol.clone(), credential: credential.clone(), channels: move rows
+        maxReliableMessageBytes: NET_MESSAGE_BYTES, maxQueuedReliableBytes: NET_QUEUE_BYTES, maxQueuedDatagrams: NET_DATAGRAMS
+    })
+    std.bytes.of_str(text)
+}
+
+@derive(Copy) struct NetLimits { message: u64 = NET_MESSAGE_BYTES, queue: u64 = NET_QUEUE_BYTES, datagrams: u64 = NET_DATAGRAMS }
+// The limits that both sides keep. None for an answer that does not fit to the HELLO.
+fn netWelcome(payload: Vec<u8>, protocol: str, channels: Vec<bool>) -> Option<NetLimits> {
+    if payload.len() > NET_HANDSHAKE_BYTES { return .None }
+    let text = payload.to_str() catch { _ => return .None }
+    let welcome = std.json.decode<NetWelcome>(text) catch { _ => return .None }
+    if welcome.applicationProtocol != protocol || welcome.sessionId.len != 32 { return .None }
+    for i: u64 in 0..32 {
+        let c = welcome.sessionId.byte(i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return .None }
+    }
+    if welcome.channels.len() != channels.len() { return .None }
+    let seen = Vec.filled(channels.len(), false)
+    for c in welcome.channels {
+        if c.id < 1 || c.id.to_u64() > channels.len() { return .None }
+        let at = c.id.to_u64() - 1
+        if seen[at] || c.delivery != netDelivery(channels[at]) { return .None }
+        seen[at] = true
+    }
+    if welcome.maxReliableMessageBytes < 1 || welcome.maxQueuedDatagrams < 1 || welcome.maxReliableMessageBytes > welcome.maxQueuedReliableBytes { return .None }
+    .Some(NetLimits {
+        message: std.num.min(NET_MESSAGE_BYTES, welcome.maxReliableMessageBytes)
+        queue: std.num.min(NET_QUEUE_BYTES, welcome.maxQueuedReliableBytes)
+        datagrams: std.num.min(NET_DATAGRAMS, welcome.maxQueuedDatagrams)
+    })
+}
+
+// The computer of the game: localhost or 127.0.0.1, at the start of an address without its https://.
+fn netLocal(rest: str) -> bool {
+    for name in ["localhost", "127.0.0.1"] {
+        if rest == name { return true }
+        for end in [":", "/", "?"] { if rest.starts_with("$name$end") { return true } }
+    }
+    false
+}
+// The address of a server, checked as the hosts do. Empty for a good one, or else the reason.
+fn netAddressFault(url: str) -> str {
+    let local = url.starts_with("http://")
+    if !local && !url.starts_with("https://") { return "the address needs https:// (or http:// for localhost)" }
+    if url.len > 2048 { return "the address is too long" }
+    for i: u64 in 0..url.len { if url.byte(i) <= 32 || url.byte(i) == 127 || url.byte(i) == 92 { return "the address has a character that is not allowed" } }
+    if url.contains("#") { return "the address cannot have a #" }
+    let rest = url[(if local { 7 } else { 8 })..url.len].clone()
+    let end = rest.len
+    for i: u64 in 0..rest.len { if rest.byte(i) == '/' || rest.byte(i) == '?' { end = i; break } }
+    let host = rest[0..end].clone()
+    if host.contains("@") { return "the address cannot have a user name or a password" }
+    let name = if host.starts_with("[") { host.clone() } else { host.split(":")[0].clone() }
+    if name == "" { return "the address has no server name" }
+    if local && !netLocal(name) { return "http:// is only for localhost and 127.0.0.1. Use https://" }
+    ""
+}

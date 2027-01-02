@@ -37,9 +37,12 @@ engine run
 | `engine test [name]` | Linux only. Runs one test or all tests in `tests/` |
 | `engine shot <file.png> [seconds]` | Builds the game and saves a picture after 2 seconds, or after the number of seconds you give, without input |
 | `engine build windows`, `macos`, `android`, `ios` or `iphone` | Writes the player for [that system](#export-a-game) |
-| `engine setup windows` or `android` | Gets the files of Microsoft or Google for that export, one time |
+| `engine setup web` or `linux` | Gets the compiler and target files early, for work without internet |
+| `engine setup windows` or `android` | Gets the files of Microsoft or Google for that export, and its engine files, one time |
 | `engine api <words>` | Searches the API, for example `engine api bloom` |
 | `engine api` | Shows the number of names, the folder of the source and the paths of the four guides |
+
+The first web or Linux build downloads the compiler and that target's files by itself, after one line with their name and size. `engine setup web` or `engine setup linux` gets them early for work without internet.
 
 An error of `engine check` or of a build shows the file, line and column in your game. The name `engine` can still change before version 1.0.
 
@@ -50,6 +53,37 @@ To remove the engine, delete `~/.local/share/unityengine` and `~/.local/bin/engi
 ## Menus and a HUD
 
 A screen is a `.uxml` file in `assets/Resources` with the elements of UI Toolkit and Tailwind classes. A class that does not exist stops the build and names the file and line. [The UI](ui.md) shows a complete HUD, and [examples/ui](../examples/ui/) has a menu, a HUD and an end screen.
+
+## Automatic resolution
+
+A game can draw with fewer pixels to keep its frame rate, and the UI stays sharp. It is off until you switch it on, as in Unity and Unreal. Add this component to one object of your scene:
+
+```blood
+namespace my_game
+
+pub struct AutoResolution {
+    component: Component
+    auto: UnityEngine.AdaptivePerformance.AdaptiveResolution = UnityEngine.AdaptivePerformance.AdaptiveResolution.new()
+}
+
+fn AutoResolution.Start(mut this: AutoResolution) {
+    Application.targetFrameRate = 60
+    Camera.main.allowDynamicResolution = true
+    this.auto.Enabled = PlayerPrefs.GetInt("autoResolution", 0) == 1
+}
+
+// The toggle of your settings menu calls this.
+fn AutoResolution.Use(mut this: AutoResolution, on: bool) {
+    this.auto.Enabled = on
+    PlayerPrefs.SetInt("autoResolution", if on { 1 } else { 0 })
+}
+```
+
+`this.auto.Enabled = false` switches it off while the game runs, and the resolution is full again.
+
+The automatic form needs the time of the graphics card. In a browser without GPU timestamps it does not change the resolution. To set the resolution by hand, call `ScalableBufferManager.ResizeBuffers(0.7, 0.7)`, and `ResizeBuffers(1, 1)` to go back.
+
+With glass, cameras of different sizes in one frame cost one new texture each frame.
 
 ## Play a test
 
@@ -74,6 +108,59 @@ Each public function in `tests/**/*.blood` needs a unique name and the signature
 The command builds once and runs each test in its own process with fixed time steps and a fixed seed. Finish within 30 seconds of game time with at least one assertion. Only assertions made during a test step count, including synchronous helpers and listeners but excluding other coroutines. Even with the game paused, a test times out after 3,600 capture frames, including loading frames. Failed assertions, errors and exceptions fail the test, including errors during startup. The command exits with 1 if any test fails.
 
 Open `build/tests/jump.png` to see the requested frame. Use a distinct PNG filename for each picture. On failure the command replays the test to save `build/tests/<name>.png`. A replay runs game code again, so keep tests deterministic.
+
+## Play online
+
+A game is a client of your game server. The names are those of the Unity Transport package: `NetworkDriver`, `NetworkConnection`, `NetworkPipeline`, `DataStreamWriter` and `DataStreamReader`. The game tries WebTransport (UDP) for 3 seconds and then a WebSocket, in the browser and in the players.
+
+```blood
+namespace my_game
+
+pub struct Online {
+    component: Component,
+    driver: NetworkDriver = NetworkDriver {},
+    link: NetworkConnection = NetworkConnection {},
+    reliable: NetworkPipeline = NetworkPipeline {}
+}
+
+fn Online.Start(mut this: Online) {
+    let settings = NetworkSettings.new()
+    settings.WithApplicationProtocol("my-game/1")
+    this.driver = NetworkDriver.Create(settings)
+    this.reliable = this.driver.CreatePipeline(typeof(ReliableSequencedPipelineStage))
+    this.link = this.driver.Connect("https://play.example.com/match", "player token")
+}
+
+fn Online.Update(mut this: Online) {
+    this.driver.ScheduleUpdate().Complete()
+    let from = NetworkConnection {}
+    let reader = DataStreamReader {}
+    let type = this.driver.PopEvent(mut from, mut reader)
+    while type != NetworkEvent.Type.Empty {
+        if type == NetworkEvent.Type.Connect {
+            let writer = DataStreamWriter {}
+            if this.driver.BeginSend(this.reliable, this.link, mut writer) == StatusCode.Success {
+                writer.WriteInt(7)
+                this.driver.EndSend(writer)
+            }
+        }
+        if type == NetworkEvent.Type.Data { Debug.Log("the server sent ${reader.ReadInt()}") }
+        if type == NetworkEvent.Type.Disconnect && reader.ReadByte() == DisconnectReason.AuthenticationFailure { Debug.Log("the server refused the token") }
+        type = this.driver.PopEvent(mut from, mut reader)
+    }
+}
+
+fn Online.OnDestroy(this: Online) { this.driver.Dispose() }
+```
+
+- `NetworkPipeline.Null` is channel 1. A message of it can get lost, so use it for positions. `CreatePipeline` adds channel 2, 3 and so on, before `Connect`. Messages of `ReliableSequencedPipelineStage` arrive complete and in order.
+- On a slow WebSocket, a channel that is not reliable sends only its newest message. `EndSend` returns `StatusCode.NetworkSendQueueFull` when 1 MiB of reliable messages wait.
+- `GetTransport` says which path the connection uses. `Connect` also takes a `NetworkEndpoint` with an IP address.
+- For a server on your own computer, use `http://localhost:<port>`, which is a WebSocket. To test UDP there, use `https://localhost:<port>` and give the SHA-256 of the certificate to `settings.WithServerCertificateHash`. A browser takes such a certificate only for 14 days or less.
+- The server speaks the protocol "wire v1": an 8-byte header (version 1, kind, channel, length, in big-endian order), then HELLO and WELCOME as JSON, and BIND and BOUND for each reliable channel. [The test server](../test/network/server/src/main.rs) is a small example in Rust.
+- `Disconnect` closes the connection at once, and it does not wait for your last messages. Over WebTransport, the server can miss even a small message of the same frame. Over a WebSocket, a small one arrives, but of 200 KiB only the first 100 KiB arrived in our test. When the last message matters, wait for an answer of the server and then call `Disconnect`. `Dispose` does the same.
+- A hidden browser tab gets no frames, so your game does not read its messages. On a WebSocket, the connection ends when 1 MiB of unread data waits, and the game gets `Disconnect` when the player comes back. Call `Connect` again then. On WebTransport, only the newest 256 datagrams stay, and the reliable messages wait at the server.
+- A game does not listen for players, because a browser cannot. `Bind`, `Listen` and `Accept` do not exist.
 
 ## App settings
 
@@ -107,6 +194,8 @@ engine build windows   # build/windows/threeblood-host.exe
 engine setup android   # one time: 2.6 GB on disk, from Google, and it asks for their license
 engine build android   # build/android/threeblood.apk
 ```
+
+A Windows or Android build stops before it starts when its engine pack is missing, and names the setup command.
 
 Each build gives one program with the engine and the game in it. `tools/native/build <game> <folder> <target>` in the clone does the same.
 

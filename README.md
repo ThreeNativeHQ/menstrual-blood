@@ -36,7 +36,7 @@ You write scripts in [Blood](https://github.com/anomalyco/blood), and one source
 
 ## Quick start
 
-You need Linux x86-64 (Debian 12, Ubuntu 22.04 or newer) and a graphics card with Vulkan. The download is about 200 MB.
+You need Linux x86-64 (Debian 12, Ubuntu 22.04 or newer) and a graphics card with Vulkan. The download is about 200 MB. From version 0.2.0 the first download is about 26 MB.
 
 ```sh
 curl -fsSL https://github.com/ThreeNativeHQ/bloodvolt/releases/latest/download/install.sh | sh
@@ -141,16 +141,30 @@ You or your agent can make a complete game from the terminal:
 | Command | What it does |
 |---|---|
 | `engine new <folder>` | Makes a game that runs, with an `AGENTS.md` that gives the rules to an agent |
+| `engine new <folder> --game` * | Makes a complete small game with enemies, sound, a win and a loss, and two play tests |
+| `engine init` * | Writes the missing project files in a game that you have |
 | `engine run` | Builds the game and opens it. `engine run web` serves it for the browser |
 | `engine api <words>` | Searches the API, so nobody guesses a name |
 | `engine check` * | Finds type errors without a build |
-| `engine test` * | Plays the tests of your game |
+| `engine test [name]` * | Plays your game with simulated input and [checks the result](#play-tests) |
 | `engine shot <file.png>` * | Saves a picture, so an agent sees its own work |
 | `engine build <target>` | Exports the game to one of six [platforms](#platforms) |
 
 `engine new` also connects Claude Code and Codex to five MCP servers. * They find free models and sounds (`assets`), show how real games do a mechanic (`game-references`), read bones and clips (`animation`), check a model (`sculpt`) and look for errors in the browser (`devtools`).
 
 \* In the newest source, not in release 0.1.1. [Build from source](CONTRIBUTING.md#build-from-source) to use it now. The [guide](docs/guide.md#make-your-own-game) has all commands and what they need.
+
+### Play tests
+
+`engine test` plays your real game on Linux, so you or your agent can prove that it works: *
+
+- **Input:** a test presses and releases keys and mouse buttons with `InputTestFixture`.
+- **Checks:** a test reads the state of the game with `Assertions.Assert`. A test without an assertion fails.
+- **Errors:** a logged error, an exception or a timeout also fails the test, and the command exits with 1.
+- **Pictures:** after a failure, the command plays the test again and tries to save a picture of it. `ScreenCapture.CaptureScreenshot` saves one at any moment.
+- **Repeatable:** each test runs in its own process, with fixed time steps and a fixed seed.
+
+The tests are Blood files in `tests/`, and normal builds leave them out. The [guide](docs/guide.md#play-a-test) has a complete example.
 
 ## Platforms
 

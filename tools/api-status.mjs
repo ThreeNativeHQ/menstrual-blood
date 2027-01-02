@@ -21,7 +21,8 @@ process.chdir(resolve(dirname(new URL(import.meta.url).pathname), '..'))
 export const PRDS = {
   '003': 'Objects and scenes', '004': 'Scripts and time', '005': 'Math', '006': 'Cameras, materials, drawing', '007': 'Lights and shadows',
   '008': 'Meshes and lines', '009': 'Textures and sprites', '010': 'Physics', '011': 'Animation', '012': 'Input and screen',
-  '013': 'Audio', '014': 'Particles', '015': 'Assets and data', '016': 'Canvas and text', '017': 'Navigation', '045': 'Frame times'
+  '013': 'Audio', '014': 'Particles', '015': 'Assets and data', '016': 'Canvas and text', '017': 'Navigation', '045': 'Frame times',
+  '046': 'Dynamic resolution'
 }
 // First match wins, on "Module Type". 'later' is after v1, a string that starts with ! is out of scope.
 const OWNERS = [
@@ -29,6 +30,7 @@ const OWNERS = [
   [/UnityEngineInternal|^Core (iOS|tvOS|Apple|WSA|Windows|Android|Device|Search|Serialization|TestTools|Diagnostics|Analytics|Advertisements|SocialPlatforms|DedicatedServer|Internal|Bindings|Scripting|Categorization|CrashReport|AD\w+|iPhone\w+|Handheld|HmiPlatform|Types|TypeManager\w*|TypeTree\w*|Security|Ping|TrackedReference|StackTraceUtility|UnityEventQueueSystem|EventProvider|FrameDebugger)\b/, '!platforms and internals'],
   [/^Core (D3D12|Vulkan|WebGPU)|^Core \w*(SparseTexture|MipmapLimit|LightTransport|LightProbesQuery|Experimental|LowLevel\.Unsafe|VirtualTexturing)/, '!platforms and internals'],
   [/^(Core (FrameTiming|FrameTimingManager)|AdaptivePerformance AdaptivePerformance\.(FrameTiming|Holder|IAdaptivePerformance|IPerformanceStatus|PerformanceBottleneck|PerformanceMetrics))$/, '045'],
+  [/^(Core ScalableBufferManager|AdaptivePerformance AdaptivePerformance\.(AdaptivePerformanceScaler|AdaptiveResolution|ScalerTarget|ScalerVisualImpact))$/, '046'],
   [/^(AndroidJNI|AdaptivePerformance|AMD|NVIDIA|XR|UnityAnalytics\w*|UnityConsent|CrashReporting|PerformanceReporting|Insights|ManagedKernel|Scripting|TextCore\w+|Streaming|Accessibility|Subsystems|VirtualTexturing|IMGUI|Localization|Identifiers|GameCenter)\b/, '!platforms and internals'],
   [/^SpriteMask /, '016'],
   [/^(UIElements|VFX|Video|Terrain|TerrainPhysics|Tilemap|Grid|SpriteShape|SpriteMask|Cloth|Vehicles|Wind|AssetBundle|Director|Physics2D|UnityWebRequest\w*)\b/, 'later'],

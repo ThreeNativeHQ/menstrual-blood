@@ -117,9 +117,58 @@ fn Renderer.node(r:Renderer) -> three.Object3D {
 fn Renderer.binding(r:Renderer) -> RenderBinding {
     std.web.load<RenderBinding>(componentData(Component { id:r.id }))
 }
+// A tinted material of a renderer that is gone serves the next one: a Material has no destructor here.
+fn renderTint(shader:Shader) -> Material {
+    let found=renderState().edit { s =>
+        let result=Material {}
+        for i:u64 in 0..s.tints.len() {
+            if s.materials[s.tints[i].id-1].shader.id!=shader.id { continue }
+            result=s.tints[i]
+            s.tints[i]=s.tints[s.tints.len()-1]
+            s.tints.truncate(s.tints.len()-1)
+            break
+        }
+        result
+    }
+    if found.id!=0 { found } else { Material.new(shader) }
+}
+fn tintFree(m:Material) { if m.id!=0 { renderState().edit { s => s.tints.push(m) } } }
+fn blockFree(b:MaterialPropertyBlock) { if b.ptr!=0 { b.entries().free() } }
+// The slot table, the property blocks and the tinted materials go with their renderer.
+fn bindingDrop(at:u64) {
+    let b=std.web.load<RenderBinding>(at)
+    tintFree(b.tinted)
+    blockFree(b.block)
+    if b.slots==0 { return }
+    renderSlots(b.slots).edit { s =>
+        for tint in s.tints { tintFree(tint) }
+        for block in s.blocks { blockFree(block) }
+    }
+    renderSlots(b.slots).free()
+}
+// A list that a Material has is an asset (Material.fromNode, an imported mesh): the engine frees only a list that it
+// made for a node.
+fn renderListFree(list:three.Material) {
+    if !list.isMaterialList() { return }
+    let asset=renderState().edit { s =>
+        let found=false
+        for i:u64 in 0..s.materials.len() { if s.materials[i].node==list { found=true; break } }
+        found
+    }
+    if !asset { list.dispose() }
+}
+fn rendererKind(k:u64) -> bool { k==72 || k==76 || k==87 || k==94 || k==69 || k==101 }
+// A node can still wear the tinted materials: they go to no other renderer.
+fn bindingKeep(at:u64) {
+    let b=std.web.load<RenderBinding>(at)
+    b.tinted=Material {}
+    std.web.store<RenderBinding>(at,b)
+    if b.slots!=0 { renderSlots(b.slots).edit { s => s.tints.clear() } }
+}
+fn bindingClone(from:u64,to:u64) { std.web.store<RenderBinding>(to,std.web.load<RenderBinding>(from)) }
 fn renderWithBlock(m:Material,block:MaterialPropertyBlock,mut tinted:Material) -> Material {
     if !block.isEmpty() && m.shader().id!=0 {
-        if tinted.id==0 || tinted.shader().id!=m.shader().id { tinted=Material.new(m.shader()) }
+        if tinted.id==0 || tinted.shader().id!=m.shader().id { tintFree(tinted); tinted=renderTint(m.shader()) }
         tinted.CopyPropertiesFromMaterial(m)
         if block.HasColor("_Color") { tinted.setColor(block.GetColor("_Color")) }
         if block.HasColor("_EmissionColor") { tinted.SetColor("_EmissionColor",block.GetColor("_EmissionColor")) }
@@ -129,6 +178,30 @@ fn renderWithBlock(m:Material,block:MaterialPropertyBlock,mut tinted:Material) -
         return tinted
     }
     m
+}
+// Object.Instantiate copied the row of a renderer word by word. As in Unity, the copy shares the materials and has
+// no property block, and an instance from Renderer.material stays with the original: the copy makes its own.
+fn renderCloned(id:u64) {
+    let at=componentData(Component { id })
+    let b=std.web.load<RenderBinding>(at)
+    // The node of the copy can wear the tinted material, or the material list, of the original.
+    let worn=b.tinted.id!=0 || b.slots!=0
+    b.own=Material {}
+    b.block=MaterialPropertyBlock {}
+    b.tinted=Material {}
+    if b.slots!=0 {
+        let extra:Vec<Material> = []
+        let count:u64=0
+        renderSlots(b.slots).edit { s => extra=s.extra.clone(); count=s.blocks.len() }
+        b.slots=std.web.Ref.new(RenderSlots { tints:Vec.filled(extra.len(),Material {}),blocks:Vec.filled(count,MaterialPropertyBlock {}),extra }).id()
+    }
+    std.web.store<RenderBinding>(at,b)
+    if !worn || b.shared.id==0 { return }
+    let r=Renderer { id }
+    if !(Component { id }).isType(87) && !(Component { id }).isType(69) && !(Component { id }).isType(101) {
+        if animationNode((Component { id }).gameObject()) is .None { return }
+    }
+    r.apply(b)
 }
 fn Renderer.apply(r:Renderer,binding:RenderBinding) {
     let b=binding
@@ -166,7 +239,7 @@ fn Renderer.apply(r:Renderer,binding:RenderBinding) {
     }
     if old!=next {
         node.setMaterial(next)
-        if old.isMaterialList() { old.dispose() }
+        renderListFree(old)
     }
 }
 pub fn Material.new__Material(source:Material) -> Material {

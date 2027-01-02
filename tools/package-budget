@@ -1,0 +1,39 @@
+# Largest allowed size of each download, in bytes. 1 MB is 1000000 bytes.
+start=30000000
+compiler=100000000
+web=28000000
+linux=20000000
+windows=15000000
+android=10000000
+mac=79000000
+
+# check_budget <name> <file>   Stops when a download is over its budget, or a start archive has a file of another target.
+check_budget() {
+    budget_name=$1
+    budget_file=$2
+    case "$budget_name" in
+        start) budget_limit=$start ;;
+        compiler) budget_limit=$compiler ;;
+        web) budget_limit=$web ;;
+        linux) budget_limit=$linux ;;
+        windows) budget_limit=$windows ;;
+        android) budget_limit=$android ;;
+        mac) budget_limit=$mac ;;
+        *) echo "package-budget: unknown download: $budget_name" >&2; return 2 ;;
+    esac
+    budget_size=$(wc -c < "$budget_file" | tr -d ' ')
+    if [ "$budget_size" -gt "$budget_limit" ]; then
+        echo "package-budget: $budget_name is $budget_size bytes, over its $budget_limit byte budget" >&2
+        return 1
+    fi
+    case "$budget_name" in
+        start|mac)
+            budget_listing=$(tar -tJf "$budget_file") || return 1
+            budget_bad=$(printf '%s\n' "$budget_listing" | grep -E '^[^/]+/(toolchain|sysroot)/|^[^/]+/prebuilt/(wasm|page|windows-x64|android-arm64)/|^[^/]+/\.blood/threads-|^[^/]+/\.tools/threeblood/\.tools/native-(linux-x64|windows-x64|android-arm64)/|^[^/]+/\.tools/threeblood/tools/acl/(lib/|bin/libacl\.(windows-x64|android-arm64)\.a$)|\.(dll|exe|aar)$' || true)
+            if [ -n "$budget_bad" ]; then
+                printf 'package-budget: the %s archive has a file of another target: %s\n' "$budget_name" "$budget_bad" >&2
+                return 1
+            fi
+            ;;
+    esac
+}

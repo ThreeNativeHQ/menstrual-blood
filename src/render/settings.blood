@@ -63,12 +63,14 @@ pub fn Renderer.forceMeshLod(r:Renderer) -> i16 { r.binding().forceMeshLod }
 pub fn Renderer.setForceMeshLod(r:Renderer,value:i16) {
     let data=r.binding()
     data.forceMeshLod=value
+    renderLevelsChanged()
     std.web.store<RenderBinding>(componentData(Component { id:r.id }),data)
 }
 pub fn Renderer.meshLodSelectionBias(r:Renderer) -> f32 { r.binding().meshLodSelectionBias }
 pub fn Renderer.setMeshLodSelectionBias(r:Renderer,value:f32) {
     let data=r.binding()
     data.meshLodSelectionBias=value
+    renderLevelsChanged()
     std.web.store<RenderBinding>(componentData(Component { id:r.id }),data)
 }
 pub fn Renderer.lightmapIndex(r:Renderer) -> i32 { r.binding().lightmapIndex }

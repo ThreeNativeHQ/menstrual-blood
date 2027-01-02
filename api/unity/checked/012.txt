@@ -116,7 +116,6 @@ differs SystemInfo.supportsConservativeRaster: the engine does not do this
 differs SystemInfo.supportsCubemapArrayTextures: the engine creates them, but puts none on the graphics card
 differs SystemInfo.supportsDepthAttachmentAsInputAttachment: the engine does not do this
 differs SystemInfo.supportsDepthFetchInRenderPass: the engine does not do this
-differs SystemInfo.supportsDynamicResolution: the engine does not do this
 differs SystemInfo.supportsGeometryShaders: 0, because WebGPU has no such shader stage
 differs SystemInfo.supportsGraphicsFence: the engine has no such call of Unity
 differs SystemInfo.supportsIndirectArgumentsBuffer: the engine has no such call of Unity

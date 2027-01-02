@@ -64,6 +64,8 @@ pub fn Renderer.isVisible(r:Renderer) -> bool {
 fn Camera.beginRender(c:Camera) {
     Camera.SetupCurrent(c)
     if Camera.onPreCull() is .Some(call) { call(c) }
+    // A callback can destroy the camera.
+    if !alive(c.id) { return }
     let s=c.settings()
     if (Behaviour { id:c.id }).enabled() {
         if s.lastFrame>=0 && s.lastFrame!=Time.frameCount() { s.previousVP=s.lastVP }
@@ -83,12 +85,14 @@ pub fn Camera.Render(c:Camera) {
     // The queued draw keeps the culling and the wireframe state of this moment.
     renderState().edit { s => s.manualCall=true }
     c.beginRender()
-    let style=renderStyleNow()
-    let settings=c.settings()
-    settings.style=style
-    std.web.store<RenderCamera>(c.data(),settings)
-    renderState().edit { s => s.manual.push(c) }
-    c.endRender()
+    if alive(c.id) {
+        let style=renderStyleNow()
+        let settings=c.settings()
+        settings.style=style
+        std.web.store<RenderCamera>(c.data(),settings)
+        renderState().edit { s => s.manual.push(c) }
+        c.endRender()
+    }
     renderState().edit { s => s.manualCall=false }
     Camera.SetupCurrent(previous)
 }
@@ -99,4 +103,4 @@ pub fn Camera.setOnPreRender(value:Option<fn(Camera) -> ()>) { renderCallbacks()
 pub fn Camera.onPostRender() -> Option<fn(Camera) -> ()> { renderCallbacks().edit { s => s.postRender } }
 pub fn Camera.setOnPostRender(value:Option<fn(Camera) -> ()>) { renderCallbacks().edit { s => s.postRender=value } }
 pub fn Camera.previousViewProjectionMatrix(c:Camera) -> Matrix4x4 { c.settings().previousVP }
-pub fn Camera.RenderDontRestore(c:Camera) { c.Render(); Camera.SetupCurrent(c) }
+pub fn Camera.RenderDontRestore(c:Camera) { c.Render(); if alive(c.id) { Camera.SetupCurrent(c) } }

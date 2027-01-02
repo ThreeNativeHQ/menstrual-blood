@@ -47,7 +47,7 @@ pub fn SystemInfo.supportsConservativeRaster() -> bool { false }
 pub fn SystemInfo.supportsCubemapArrayTextures() -> bool { false }
 pub fn SystemInfo.supportsDepthAttachmentAsInputAttachment() -> bool { false }
 pub fn SystemInfo.supportsDepthFetchInRenderPass() -> bool { false }
-pub fn SystemInfo.supportsDynamicResolution() -> bool { false }
+pub fn SystemInfo.supportsDynamicResolution() -> bool { true }
 pub fn SystemInfo.supportsGeometryShaders() -> bool { false }
 pub fn SystemInfo.supportsGraphicsFence() -> bool { false }
 pub fn SystemInfo.supportsHardwareQuadTopology() -> bool { false }

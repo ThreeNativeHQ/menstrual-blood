@@ -40,6 +40,9 @@ fn syncChannel(s: MeshState, g: three.BufferGeometry, k: u64) {
     fillChannel(s, k, size, std.web.address(values.view_of()))
     let _ = g.setAttribute(name, three.Float32BufferAttribute.new(move values, size.to_f64()))
 }
+// A level of a script is a draw range of the index list. So with one submesh the list holds the whole block of the
+// submesh, which is all its levels. More submeshes draw with groups, which hold level 0.
+fn hasRangeLevels(s: MeshState) -> bool { s.subs.len() == 1 && s.lods.len() > 0 && s.subs[0].topology == MeshTopology.Triangles }
 fn syncIndex(s: MeshState, g: three.BufferGeometry) {
     let count: u64 = 0
     for sub: u64 in 0..s.subs.len() { count += cornerCount(s, sub) * 3 }
@@ -48,7 +51,13 @@ fn syncIndex(s: MeshState, g: three.BufferGeometry) {
     let wide = s.vertices > 65535
     let list: Vec<u32> = []
     let start: u64 = 0
-    for sub: u64 in 0..s.subs.len() {
+    if hasRangeLevels(s) {
+        let d = s.subs[0]
+        for t: u64 in 0..d.indexCount.to_u64() / 3 {
+            let at = d.indexStart.to_u64() + t * 3
+            for i: u64 in [at, at + 2, at + 1] { list.push((indexAt(s, i).to_i32() + d.baseVertex).to_u32()) }
+        }
+    } else { for sub: u64 in 0..s.subs.len() {
         for t: u64 in 0..cornerCount(s, sub) {
             let c = triangle(s, sub, t)
             list.push(c[0].to_u32())
@@ -57,7 +66,7 @@ fn syncIndex(s: MeshState, g: three.BufferGeometry) {
         }
         if s.subs.len() > 1 { g.addGroup(start.to_f64(), (list.len() - start).to_f64(), sub.to_f64()) }
         start = list.len()
-    }
+    } }
     if wide { let _ = g.setIndex(three.BufferAttribute.new(move list, 1.0)) }
     else {
         let short: Vec<u16> = Vec.with_capacity(list.len())

@@ -1,0 +1,133 @@
+// PRD-046: the app of test/dynamicResolution.mjs. The time at the start picks the scene: (scene * 10 + variant) seconds.
+// Variant 0: the cameras have no flag. 1: the flag and the scale 1. 2: the flag and the scale 0.5. 3: a new scale in each frame.
+// Each scene has a text of the UI over a part of the picture with one color, so its pixels do not depend on the scale.
+// 1 three cameras with rectangles, 2 a camera stack with lines of GL, 3 bloom and tone mapping of the game,
+// 4 one camera in a window that changes its size, 5 the tone mapping of the renderer, 6 the values of AC-2,
+// 7 to 15 the order of the cameras and the callbacks (orders.blood).
+// 0, the start of the Linux player in a window: the resize of the window, then the times of AC-1, AC-3 and AC-4 (run.blood).
+namespace dynamicResolution
+pub fn root() {}
+
+pub struct Scene { component: Component, frame: i32 = 0 }
+pub struct SceneStatics { chain: Option<three.RenderPipeline> = .None }
+
+fn paint(color: Color) -> Material {
+    let m = Material.new(Shader.Find("Unlit/Color"))
+    m.color = color
+    m
+}
+fn block(at: Vector3, size: Vector3, turn: f32, color: Color, layer: i32 = 0) {
+    let g = GameObject.CreatePrimitive(PrimitiveType.Cube)
+    g.transform.position = at
+    g.transform.localScale = size
+    g.transform.rotation = Quaternion.Euler(0, 0, turn)
+    g.GetComponent<MeshRenderer>().sharedMaterial = paint(color)
+    g.layer = layer
+}
+fn eye(rect: Rect, depth: f32, color: Color, on: bool) -> Camera {
+    let c = GameObject.new("Camera").AddComponent<Camera>()
+    c.rect = rect
+    c.depth = depth
+    c.clearFlags = CameraClearFlags.SolidColor
+    c.backgroundColor = color
+    c.allowDynamicResolution = on
+    c
+}
+// A text of the UI with its lower left corner at a pixel of the screen.
+fn label(words: str, x: f32, y: f32) {
+    let canvas = GameObject.new("Canvas")
+    let _ = canvas.AddComponent<RectTransform>()
+    canvas.AddComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay
+    let g = GameObject.new("Text")
+    let rt = g.AddComponent<RectTransform>()
+    g.transform.SetParent(canvas.transform, false)
+    rt.anchorMin = Vector2.zero
+    rt.anchorMax = Vector2.zero
+    rt.pivot = Vector2.zero
+    rt.sizeDelta = Vector2.new(260, 40)
+    rt.anchoredPosition = Vector2.new(x, y)
+    let font = Resources.Load<Font>("NotoSans-Regular")
+    let s = TextGenerationSettings { font: font, color: Color.white, fontSize: 24, generationExtents: Vector2.new(260, 40) }
+    let made = TextGenerator.new()
+    let _ = made.Populate(words, s)
+    let points: Vec<Vector3> = []
+    let uvs: Vec<Vector2> = []
+    let colors: Vec<Color32> = []
+    let corners: Vec<i32> = []
+    for v in made.verts {
+        points.push(v.position)
+        uvs.push(Vector2.new(v.uv0.x, v.uv0.y))
+        colors.push(v.color)
+    }
+    for i: i32 in 0..(points.len() / 4).to_i32() { for k in [0i32, 1, 2, 0, 2, 3] { corners.push(i * 4 + k) } }
+    let mesh = Mesh.new()
+    mesh.SetVertices(points)
+    mesh.SetUVs(0, uvs)
+    mesh.SetColors(colors)
+    mesh.SetTriangles(corners, 0)
+    let r = g.AddComponent<CanvasRenderer>()
+    r.materialCount = 1
+    r.SetMesh(mesh)
+    r.SetMaterial(font.material, 0)
+    r.SetTexture(font.material.mainTexture)
+}
+
+pub fn RuntimeInitializeOnLoadMethod() {
+    let n = (three.time() / 1000.0).to_i32()
+    let scene = n / 10
+    if scene == 6 { GameObject.new("Values").AddComponent<Values>(); return }
+    if scene == 0 { n = 42; GameObject.new("Run").AddComponent<Run>() }
+    let on = n % 10 != 0
+    let one = Rect.new(0, 0, 1, 1)
+    // A fan of thin bars: the edges show the size of the pixels.
+    for i: i32 in 0..9 { block(Vector3.new(-2.5 + i.to_f32() * 0.6, 0.6, 6), Vector3.new(0.12, 2.6, 0.12), i.to_f32() * 7, Color.new(0.9, 0.3 + i.to_f32() * 0.07, 0.1)) }
+    block(Vector3.new(2.4, -1.0, 6), Vector3.new(0.8, 0.8, 0.8), 20, Color.new(0.1, 0.8, 0.9))
+    let base = eye(one, 0, Color.new(0.10, 0.20, 0.35), on)
+    if scene == 1 {
+        let _ = eye(Rect.new(0.05, 0.1, 0.3, 0.35), 1, Color.new(0.1, 0.35, 0.15), on)
+        let _ = eye(Rect.new(0.62, 0.55, 0.33, 0.4), 2, Color.new(0.35, 0.1, 0.15), on)
+    }
+    if scene == 2 {
+        base.cullingMask = 1
+        // The second camera keeps the picture and clears the depth. Its block stands behind the bars and covers them.
+        block(Vector3.new(0.4, 0.2, 9), Vector3.new(2.2, 1.4, 1), -12, Color.new(0.8, 0.8, 0.2), 8)
+        let over = eye(one, 1, Color.black, on)
+        over.clearFlags = CameraClearFlags.Depth
+        over.cullingMask = 256
+        Camera.onPostRender = lines
+    }
+    if scene == 3 { ThreeBlood.onBeforeRender(skip); ThreeBlood.onAfterRender(compose) }
+    if scene == 5 { ThreeBlood.renderer().edit { r => r.toneMapping = three.ACESFilmicToneMapping } }
+    if scene >= 7 { order(scene, if n % 10 == 2 { 0.5f32 } else { 1.0f32 }, base, on) }
+    if n % 10 == 1 { ScalableBufferManager.ResizeBuffers(1, 1) }
+    if n % 10 == 2 { ScalableBufferManager.ResizeBuffers(0.5, 0.5) }
+    if n % 10 == 3 { GameObject.new("Scene").AddComponent<Scene>() }
+    label("Dynamic 0123456789", 460, 20)
+}
+// A cross of lines over the first camera of the stack.
+fn lines(camera: Camera) {
+    if camera.depth != 0 { return }
+    let _ = paint(Color.new(1, 0.2, 0.9)).SetPass(0)
+    GL.Begin(GL.LINES)
+    GL.Vertex3(-3, -1.5, 5)
+    GL.Vertex3(3, -1.5, 5)
+    GL.Vertex3(-3, 1.8, 5)
+    GL.Vertex3(3, -1.2, 5)
+    GL.End()
+}
+fn skip(camera: Camera) { ThreeBlood.skipScene() }
+fn compose(camera: Camera) {
+    if Scene.chain is .None {
+        let color = tsl.pass(ThreeBlood.scene(), camera.object3D()).getTextureNode()
+        Scene.chain = .Some(ThreeBlood.renderer().edit { r =>
+            r.toneMapping = three.ACESFilmicToneMapping
+            three.RenderPipeline.new(r, color.add(tsl.bloom(color, 0.8, 0.4, 0.2)))
+        })
+    }
+    if Scene.chain is .Some(chain) { ThreeBlood.renderer().edit { r => chain.render(mut r) } }
+}
+fn Scene.Update(mut this: Scene) {
+    this.frame += 1
+    let scale = 0.5 + (this.frame % 11).to_f32() * 0.05
+    ScalableBufferManager.ResizeBuffers(scale, scale)
+}

@@ -5,7 +5,7 @@
 #   engine check              Finds type errors without a build.
 #   engine build <target>     Builds build/<target>: web, linux, windows, macos, android, ios or iphone.
 #   engine build web --single Also writes build/<name>.html. This page uses one processor core: the folder is the fast form.
-#   engine setup <target>     Gets the files of Microsoft for windows, or those of Google for android. One time for each user.
+#   engine setup <target>     Gets the packs of web and Linux, the files of Microsoft for windows, or those of Google for android.
 #   engine run [web] [--stats]  Builds and runs the Linux player, or serves the web page. --stats writes one line
 #                             each second to the log: frames per second, processor ms, graphics card ms, the limit.
 #   engine test [name]        Plays one test or all tests in tests/ on Linux.
@@ -20,13 +20,19 @@ if [ "${1:-}" = test ] && [ "$(uname -s)" != Linux ]; then
 fi
 script=$(readlink -f "$0")
 root=$(cd "$(dirname "$script")/../.." && pwd)
-if [ -d "$root/toolchain/bin" ]; then
+# A download gets the compiler pack later, in this build or in another one that this build waits for.
+if [ -d "$root/toolchain/bin" ] || [ -f "$root/tools/cli/packs" ]; then
     PATH="$root/toolchain/bin:$PATH"
     export PATH
 fi
 
 tmp=
+pack_tmp=
 cleanup() {
+    if [ -n "$pack_tmp" ]; then
+        rm -rf "$pack_tmp"
+        pack_tmp=
+    fi
     if [ -n "$tmp" ]; then
         rm -rf "$tmp"
         tmp=
@@ -35,7 +41,7 @@ cleanup() {
 trap 'status=$?; cleanup; exit "$status"' EXIT INT HUP TERM
 
 usage() {
-    echo "usage: $name new <folder> [--game] | init | check | build web [--single]|linux|windows|macos|android|ios|iphone | setup windows|android | run [web] [--stats] | test [name] (Linux only) | shot <file.png> [seconds] | api [words]" >&2
+    echo "usage: $name new <folder> [--game] | init | check | build web [--single]|linux|windows|macos|android|ios|iphone | setup web|linux|windows|android | run [web] [--stats] | test [name] (Linux only) | shot <file.png> [seconds] | api [words]" >&2
     exit 2
 }
 
@@ -64,6 +70,8 @@ build_web() {
         command -v node >/dev/null 2>&1 || fail "--single needs Node.js, install it from https://nodejs.org (Debian and Ubuntu: sudo apt install nodejs)"
         project_read "$game"
     fi
+    ensure_pack compiler
+    ensure_pack web
     mkdir -p "$game/build"
     tmp=$(mktemp -d "$game/build/.web.XXXXXX")
     log="$tmp/log"
@@ -98,14 +106,64 @@ need_android_tools() {
     done
 }
 
+# pack_present <name>   True when this engine already has the pack, or is a clone without packs.
+pack_present() {
+    [ ! -f "$root/tools/cli/packs" ] && return 0
+    [ -f "$root/.packs/$1" ]
+}
+
+# ensure_pack <name>   Gets one pack of this version once, checks its SHA-256 and unpacks it into the engine folder.
+ensure_pack() {
+    pack_name=$1
+    manifest=$root/tools/cli/packs
+    [ -f "$manifest" ] || return 0
+    marker=$root/.packs/$pack_name
+    [ -f "$marker" ] && return 0
+    line=$(awk -v name="$pack_name" '$1 == name { print; exit }' "$manifest")
+    [ -n "$line" ] || fail "this engine has no $pack_name pack"
+    set -- $line
+    pack_size=$2
+    pack_sha=$3
+    pack_file=$4
+    base=${ENGINE_URL:-}
+    if [ -z "$base" ]; then
+        [ -f "$root/tools/cli/url" ] || fail "set ENGINE_URL to the folder with the engine download"
+        base=$(cat "$root/tools/cli/url")
+    fi
+    mkdir -p "$root/.packs"
+    exec 9> "$root/.packs/$pack_name.lock"
+    if ! flock -n 9; then
+        echo "$name: waiting for another download of the $pack_name pack"
+        flock 9
+    fi
+    if [ -f "$marker" ]; then
+        exec 9>&-
+        return 0
+    fi
+    echo "$name: getting $pack_name pack ($(awk -v bytes="$pack_size" 'BEGIN { printf "%.1f", bytes / 1000000 }') MB)"
+    pack_tmp=$(mktemp -d "$root/.packs/.tmp.XXXXXX")
+    curl -fsSL --retry 3 --connect-timeout 20 --speed-limit 1 --speed-time 60 "$base/$pack_file" -o "$pack_tmp/$pack_file" ||
+        fail "cannot get the $pack_name pack, check the internet connection: $base/$pack_file"
+    echo "$pack_sha  $pack_tmp/$pack_file" | sha256sum -c --quiet || fail "the $pack_name pack has a wrong SHA-256: $base/$pack_file"
+    mkdir "$pack_tmp/unpacked"
+    tar -xJf "$pack_tmp/$pack_file" -C "$pack_tmp/unpacked" --strip-components=1
+    cp -a "$pack_tmp/unpacked/." "$root/"
+    rm -rf "$pack_tmp"
+    pack_tmp=
+    : > "$marker"
+    exec 9>&-
+}
+
 # need_system <name>   Stops before the build when this computer cannot make it.
 need_system() {
     case "$1" in
         windows)
-            [ -f "$kit/DONE" ] || fail "run this one time first: $name setup windows" ;;
+            [ -f "$kit/DONE" ] || fail "run this one time first: $name setup windows"
+            pack_present windows || fail "run this one time first: $name setup windows" ;;
         android)
             need_android_tools
-            [ -z "$(android_packages)" ] || fail "run this one time first: $name setup android" ;;
+            [ -z "$(android_packages)" ] || fail "run this one time first: $name setup android"
+            pack_present android || fail "run this one time first: $name setup android" ;;
         macos|ios|iphone)
             [ "$(uname -s)" = Darwin ] || fail "a build for $1 needs a Mac with Xcode" ;;
     esac
@@ -147,6 +205,8 @@ setup_windows() {
         cp "$tmp/cargo-xwin" "$HOME/.cargo/bin/"
     fi
     rust_target x86_64-pc-windows-msvc
+    ensure_pack compiler
+    ensure_pack windows
     echo "ready: $name build windows"
 }
 
@@ -170,6 +230,8 @@ setup_android() {
         [ -z "$(android_packages)" ] || fail "the Android SDK is not complete"
     fi
     rust_target aarch64-linux-android
+    ensure_pack compiler
+    ensure_pack android
     echo "ready: $name build android"
 }
 
@@ -195,6 +257,8 @@ check_game() {
 build_native() {
     need_game
     need_system "$1"
+    ensure_pack compiler
+    [ "$1" != linux ] || ensure_pack linux
     game=$PWD
     mkdir -p "$game/build"
     tmp=$(mktemp -d "$game/build/.$1.XXXXXX")
@@ -492,7 +556,10 @@ api_search() {
             print "Sources"
             print "  folder: " root
             print "Own features"
-            print "  None yet."
+            print "  NetworkDriver.Connect(url, payload): an online server by its web address, over UDP with a WebSocket fallback"
+            print "  NetworkDriver.GetTransport: the path that a connection uses"
+            print "  NetworkSettings.WithApplicationProtocol: the name and version of your game protocol"
+            print "  NetworkSettings.WithServerCertificateHash: a local test server with its own certificate"
             exit 0
         }
 
@@ -585,6 +652,8 @@ case "$command" in
     setup)
         [ $# -eq 1 ] || { [ $# -eq 2 ] && [ "$2" = --accept-license ]; } || usage
         case "$1" in
+            web) [ -z "${2:-}" ] || usage; ensure_pack compiler; ensure_pack web; echo "ready: $name build web" ;;
+            linux) [ -z "${2:-}" ] || usage; ensure_pack compiler; ensure_pack linux; echo "ready: $name build linux" ;;
             windows) setup_windows "${2:-}" ;;
             android) setup_android "${2:-}" ;;
             *) usage ;;
@@ -602,6 +671,8 @@ case "$command" in
     test)
         [ "$#" -le 1 ] || usage
         check_game
+        ensure_pack compiler
+        ensure_pack linux
         cleanup
         exec "$root/tools/cli/test" "$@"
         ;;

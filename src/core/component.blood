@@ -51,6 +51,8 @@ struct World {
     touched:Vec<u64> = []
     pending:Vec<Pending> = []
     generation:u64 = 0
+    // Nodes of destroyed objects: they end after all their components, in compact.
+    ended:Vec<three.Object3D> = []
 }
 fn world() -> std.web.Ref<World> {
     let header=stateRoot(3)
@@ -388,14 +390,65 @@ fn compact(mut w:World) {
         w.columns[k].gap=0
     }
     w.touched.truncate(kept)
+    endNodes(mut w)
+}
+fn rigNodes(root:three.Object3D) -> u64 {
+    let nodes:Vec<three.Object3D> = []
+    root.traverse { node => nodes.push(node) }
+    std.web.Ref.new(nodes).id()
+}
+// Each node ends alone: what the game added under it loses its parent and stays. Geometries, materials and clips stay.
+fn endNodes(mut w:World) {
+    let nodes=std.mem.take(mut w.ended)
+    // Only a rig has nodes that are not meshes.
+    for node in nodes { if !node.isMesh() { skinsEnded(mut w,nodes.clone()); break } }
+    for i:u64 in 0..nodes.len() { endNode(nodes[nodes.len()-1-i]) }
+}
+fn endNode(node:three.Object3D) {
+    node.removeFromParent()
+    // A list that the engine made for this node goes with it (Object3D.duplicate, skinMaterials).
+    if node.isMesh() { renderListFree(node.material()) }
+    node.dispose()
+}
+// SkeletonUtils.duplicate copies the whole tree. What the game added under the tree of the source comes out of the
+// copy again, as Instantiate copies no child of the game. Gives the nodes of the copy that the engine keeps.
+fn rigCopy(source:three.Object3D,copy:three.Object3D,made:Vec<three.Object3D>) -> u64 {
+    let from:Vec<three.Object3D> = []
+    let to:Vec<three.Object3D> = []
+    source.traverse { node => from.push(node) }
+    copy.traverse { node => to.push(node) }
+    let kept:Vec<three.Object3D> = []
+    for i:u64 in 0..from.len() {
+        if rigHas(made,from[i]) { kept.push(to[i]) } else { endNode(to[i]) }
+    }
+    std.web.Ref.new(kept).id()
+}
+fn rigMade(made:u64) -> Vec<three.Object3D> { std.web.Ref.from_id<Vec<three.Object3D>>(made).edit { l => l.clone() } }
+// ponytail: a search of the list for each node, some thousands of steps for a character. A set if rigs get large.
+fn rigHas(made:Vec<three.Object3D>,node:three.Object3D) -> bool {
+    for i:u64 in 0..made.len() { if made[i].id()==node.id() { return true } }
+    false
+}
+// Where the data of a component is, for a caller inside world().edit.
+fn rowAt(w:World,id:u64) -> u64 {
+    let k=w.slots[idx(id)].kind
+    std.web.address<u64>(w.columns[k].words.view_of())+8*w.slots[idx(id)].row*w.columns[k].stride
 }
 fn destroy(mut w:World,id:u64,withOwner:bool=false) {
     if !valid(w,id) { return }
     let i=idx(id)
     let k=w.slots[i].kind
     if k==82 { lightProbeRemoved(id) }
+    if k==100 { textRemoved(id) }
     let at=location(translations(),id)
     if k==0 {
+        // A node that object3D() gave out outlives its object, and wears its tinted materials.
+        if w.poses[poseIndex(w,id)].own {
+            for j:u64 in 0..w.slots[i].parts.len() {
+                let c=w.slots[i].parts[j]
+                if rendererKind(w.slots[idx(c)].kind) { bindingKeep(rowAt(w,c)) }
+            }
+        }
         for j:u64 in 0..w.slots[i].children.len() { let child=w.slots[i].children[j]; destroy(mut w,child,true) }
         for j:u64 in 0..w.slots[i].parts.len() { let c=w.slots[i].parts[j]; destroy(mut w,c,true) }
         if !withOwner { let p=idx(w.slots[i].parent); unlink(mut w,p,id) }
@@ -414,19 +467,33 @@ fn destroy(mut w:World,id:u64,withOwner:bool=false) {
             for c in w.slots[p].parts { if w.slots[idx(c)].kind==k { std.web.store<u64>(entry,c); break } }
         }
     }
-    // Without its MeshRenderer the object keeps its node, as before.
-    if k==72 { recheckObject(mut w,w.slots[i].owner) }
+    // Only a node that the game holds keeps its tinted materials when its renderer goes alone. Else they go back.
+    if !withOwner && rendererKind(k) && w.poses[poseIndex(w,w.slots[i].owner)].own { bindingKeep(rowAt(w,id)) }
+    // As in Unity, an object without its MeshRenderer is not drawn. Its node waits for a new renderer.
+    if k==72 && !withOwner { meshHide(mut w,w.slots[i].owner) }
+    // A skin has its body in the tree of its rig, which can outlive the object of the skin.
+    if k==87 { skinHide(mut w,w.slots[i].owner,rowAt(w,id),withOwner) }
     let row=w.slots[i].row
     if k==1 {
         leaveGroup(mut w,id)
         if w.poses[row].instance is .Some(entry) { entry.batch.deleteInstance(entry.index) }
         reparent(id,0)
-        if w.poses[row].mesh is .Some(mesh) { mesh.removeFromParent() }
+        // The engine ends only what it made and no game handle reaches. A node that object3D() gave out stays, and so
+        // does the rig around it. A sprite or canvas group has another owner.
+        let made=w.poses[row].made
+        if w.poses[row].mesh is .Some(mesh) {
+            mesh.removeFromParent()
+            if !w.poses[row].own && made==0 && mesh.isMesh() { w.ended.push(mesh) }
+        }
+        if made!=0 {
+            let list=std.web.Ref.from_id<Vec<three.Object3D>>(made)
+            if !w.poses[row].own { list.edit { nodes => for node in nodes { w.ended.push(node) } } }
+            list.free()
+        }
         // ponytail: not disposed, so that a handle of the game stays safe. One node stays for each object that had object3D().
         if w.poses[row].anchor is .Some(anchor) { anchor.removeFromParent() }
     }
-    let stride=w.columns[k].stride
-    if w.columns[k].dropRow is .Some(drop) { drop(std.web.address<u64>(w.columns[k].words.view_of())+8*row*stride) }
+    if w.columns[k].dropRow is .Some(drop) { drop(rowAt(w,id)) }
     w.columns[k].ids[row]=0
     w.columns[k].holes+=1
     if w.columns[k].gap==0 { w.touched.push(k) }

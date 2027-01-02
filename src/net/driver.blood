@@ -1,0 +1,592 @@
+// NetworkDriver: a game as the client of an online server, with the names of Unity Transport. It tries WebTransport (UDP)
+// first and then a WebSocket. wire.blood has the protocol, and three.gpu.netOpen of ThreeBlood the raw connection.
+// test/network/unity/Events.cs records the order of the events, the states and the error numbers of Unity.
+//
+// The player hands the records of each frame to the connections (networkFrame). ScheduleUpdate reads them, makes the
+// events and sends what EndSend queued, as the update job of Unity does.
+namespace UnityEngine
+
+/// An online connection to a multiplayer game server over UDP (WebTransport), with a WebSocket as the fallback. Call
+/// ScheduleUpdate().Complete() in each Update, and then PopEvent until it gives NetworkEvent.Type.Empty.
+@derive(Copy) pub struct NetworkDriver { id: u64 = 0 }
+/// A connection of a NetworkDriver to a server.
+@derive(Copy) pub struct NetworkConnection { id: u32 = 0 }
+@derive(Copy, Eq) pub enum NetworkConnection_State { Disconnected, Disconnecting, Connecting, Connected }
+pub struct NetworkEvent {}
+/// What PopEvent gives. The reader of a Disconnect has one byte, its DisconnectReason.
+@derive(Copy, Eq) pub enum NetworkEvent_Type { Empty, Data, Connect, Disconnect }
+/// Why a connection ended, as the byte in the reader of a Disconnect event. AuthenticationFailure: the server refused the
+/// credential or the protocol. MaxConnectionAttempts: no server answered.
+pub struct DisconnectReason {}
+pub const DisconnectReason.Default: u8 = 0
+pub const DisconnectReason.Timeout: u8 = 1
+pub const DisconnectReason.MaxConnectionAttempts: u8 = 2
+pub const DisconnectReason.ClosedByRemote: u8 = 3
+pub const DisconnectReason.AuthenticationFailure: u8 = 6
+pub const DisconnectReason.ProtocolError: u8 = 7
+pub const DisconnectReason.HostNotFound: u8 = 9
+/// The error numbers of NetworkDriver.BeginSend and EndSend.
+pub struct StatusCode {}
+pub const StatusCode.Success: i32 = 0
+pub const StatusCode.NetworkIdMismatch: i32 = -1
+pub const StatusCode.NetworkVersionMismatch: i32 = -2
+pub const StatusCode.NetworkStateMismatch: i32 = -3
+pub const StatusCode.NetworkPacketOverflow: i32 = -4
+pub const StatusCode.NetworkSendQueueFull: i32 = -5
+pub const StatusCode.NetworkDriverParallelForErr: i32 = -7
+pub const StatusCode.NetworkSendHandleInvalid: i32 = -8
+pub const StatusCode.NetworkReceiveQueueFull: i32 = -10
+pub const StatusCode.NetworkSocketError: i32 = -11
+/// Own feature, not in Unity: the path of a connection. WebTransport is UDP, and WebSocket is TCP.
+@derive(Copy, Eq) pub enum NetworkTransport { None, WebTransport, WebSocket }
+/// The work that ScheduleUpdate started. It is done when the call returns.
+@derive(Copy) pub struct JobHandle {}
+pub fn JobHandle.Complete(h: JobHandle) {}
+
+priv const NET_SLOT: u64 = 55
+// WebTransport has this time to open, and the whole connect has the second one. In milliseconds.
+priv const NET_UDP_TIME: f64 = 3000.0
+priv const NET_CONNECT_TIME: f64 = 10000.0
+// With more bytes than this on their way, a line is slow: unreliable channels then keep their newest message only.
+priv const NET_SLOW_BYTES: u64 = 65536
+// The payload of a 1200-byte datagram, which QUIC always carries. A WebSocket has no limit of its own.
+priv const NET_SOCKET_PAYLOAD: u64 = 1192
+// The stream of WebTransport for the handshake. Channel c has the stream c + 1.
+priv const NET_CONTROL: u32 = 1
+
+@derive(Copy, Eq) enum NetPhase { Opening, Hello, Binding, Ready, Ended }
+// One record of the host: 48 open, 49 closed, 51 data.
+struct NetInput { kind: u32, stream: u32, code: u32 = 0, text: str = "", bytes: Vec<u8> = [] }
+struct NetMessage { channel: u32, bytes: Vec<u8> }
+struct NetArrival { link: u32, type: NetworkEvent_Type, channel: u32, bytes: Vec<u8>, popped: bool = false }
+struct NetLink {
+    id: u32
+    // The connection of the host, another one after the fallback.
+    host: u32
+    transport: NetworkTransport
+    url: str
+    // A certificate hash works for WebTransport only. So on this computer the fallback has no encryption.
+    plain: bool
+    hello: Vec<u8>
+    since: f64
+    phase: NetPhase = .Opening
+    reason: u8 = 0
+    fault: str = ""
+    limits: NetLimits = NetLimits {}
+    datagram: u64 = NET_SOCKET_PAYLOAD
+    // The reliable channel that waits for its BOUND.
+    bind: u32 = 0
+    // The bytes of each stream that are not a whole frame yet.
+    streams: Vec<Vec<u8>> = []
+    inbox: Vec<NetInput> = []
+    inboxBytes: u64 = 0
+    inboxDatagrams: u64 = 0
+    unreliable: Vec<NetMessage> = []
+    // How many messages at the start of unreliable were kept from a blocked frame.
+    kept: u64 = 0
+    reliable: Vec<NetMessage> = []
+    reliableBytes: u64 = 0
+    // The bytes that the host holds, and the ones that it got after that count.
+    waiting: u64 = 0
+    sent: u64 = 0
+}
+struct NetDriver { settings: NetworkSettings, channels: Vec<bool>, links: Vec<NetLink> = [], events: Vec<NetArrival> = [], first: u64 = 0, only: u32 = 0, next: u64 = 0, connected: bool = false, made: bool = true }
+struct NetState { drivers: Vec<NetDriver> = [], ids: u32 = 0 }
+
+fn netState() -> std.web.Ref<NetState> {
+    if stateRoot(NET_SLOT) == 0 { setStateRoot(NET_SLOT, std.web.Ref.new(NetState {}).id()) }
+    std.web.Ref.from_id<NetState>(stateRoot(NET_SLOT))
+}
+fn netMade(s: NetState, d: NetworkDriver) -> bool { d.id > 0 && d.id <= s.drivers.len() && s.drivers[d.id - 1].made }
+// The place of a connection in its driver, or the count of them.
+fn netLink(s: NetState, d: NetworkDriver, id: u32) -> u64 {
+    let links = s.drivers[d.id - 1].links.len()
+    for i: u64 in 0..links { if s.drivers[d.id - 1].links[i].id == id { return i } }
+    links
+}
+
+// Hands the records of this frame to their connections. The player calls it at the start of each frame.
+pub fn networkFrame() {
+    if stateRoot(NET_SLOT) == 0 { return }
+    netState().edit { s =>
+        let open = false
+        for d: u64 in 0..s.drivers.len() { for i: u64 in 0..s.drivers[d].links.len() { s.drivers[d].links[i].sent = 0; open = true } }
+        if !open { return }
+        let data = false
+        let record = three.gpu.records()
+        while record.kind != 0 {
+            if record.kind == 48 { netGive(mut s, record.word(0), NetInput { kind: 48, stream: 0, code: record.word(1) }) }
+            if record.kind == 49 { netGive(mut s, record.word(0), NetInput { kind: 49, stream: 0, code: record.word(1), text: record.text(2) }) }
+            if record.kind == 50 {
+                let (host, count) = (record.word(0), record.word(1).to_u64())
+                for d: u64 in 0..s.drivers.len() { for i: u64 in 0..s.drivers[d].links.len() { if s.drivers[d].links[i].host == host { s.drivers[d].links[i].waiting = count } } }
+            }
+            if record.kind == 51 {
+                // All data of the frame is in one record, and it comes before the end of its connection.
+                if !data { for m in three.gpu.netMessages() { netGive(mut s, m.id, NetInput { kind: 51, stream: m.stream, bytes: m.bytes.clone() }) } }
+                data = true
+            }
+            record = three.gpu.next(record)
+        }
+    }
+}
+fn netGive(mut s: NetState, host: u32, move input: NetInput) {
+    for d: u64 in 0..s.drivers.len() {
+        for i: u64 in 0..s.drivers[d].links.len() {
+            if s.drivers[d].links[i].host == host { netKeep(mut s.drivers[d].links[i], move input); return }
+        }
+    }
+}
+// A game that does not call ScheduleUpdate reads nothing. The newest datagrams stay, and 2 MiB of other data ends the
+// connection.
+fn netKeep(mut link: NetLink, move input: NetInput) {
+    let size = input.bytes.len() + 16
+    if input.kind == 51 && input.stream == 0 && link.transport == NetworkTransport.WebTransport {
+        link.inboxDatagrams += 1
+        if link.inboxDatagrams > NET_DATAGRAMS {
+            for i: u64 in 0..link.inbox.len() {
+                if link.inbox[i].kind == 51 && link.inbox[i].stream == 0 { let _ = link.inbox.remove(i) ?? NetInput { kind: 0, stream: 0 }; break }
+            }
+            link.inboxDatagrams -= 1
+        }
+    } else {
+        link.inboxBytes += size
+        if link.inboxBytes > NET_QUEUE_BYTES * 2 {
+            if link.fault == "" { netStop(mut link, "the game did not read its messages") }
+            return
+        }
+    }
+    link.inbox.push(move input)
+}
+
+pub fn NetworkDriver.Create(settings: NetworkSettings = NetworkSettings {}) -> NetworkDriver {
+    netState().edit { s =>
+        s.drivers.push(NetDriver { settings: settings.clone(), channels: [false] })
+        NetworkDriver { id: s.drivers.len() }
+    }
+}
+pub fn NetworkDriver.IsCreated(d: NetworkDriver) -> bool { stateRoot(NET_SLOT) != 0 && netState().edit { s => netMade(s, d) } }
+/// Closes all connections and frees the driver.
+pub fn NetworkDriver.Dispose(d: NetworkDriver) {
+    if !d.IsCreated() { return }
+    netState().edit { s =>
+        for i: u64 in 0..s.drivers[d.id - 1].links.len() { netLeave(mut s.drivers[d.id - 1].links[i]) }
+        s.drivers[d.id - 1] = NetDriver { settings: NetworkSettings {}, channels: [], made: false }
+    }
+}
+/// Adds a channel, before Connect. The server needs the same channels in the same order: NetworkPipeline.Null is channel 1,
+/// and each call adds the next number. typeof(ReliableSequencedPipelineStage) gives a reliable channel.
+pub fn NetworkDriver.CreatePipeline(d: NetworkDriver, stage: NetworkPipelineStageId, second: NetworkPipelineStageId = NullPipelineStage, third: NetworkPipelineStageId = NullPipelineStage) -> NetworkPipeline {
+    let fault = ""
+    let pipe = netState().edit { s =>
+        if !netMade(s, d) { fault = "the driver is not created."; return NetworkPipeline {} }
+        for one in [stage, second, third] { if one.id != 1 && one.id != 2 { fault = "only ReliableSequencedPipelineStage and NullPipelineStage work here." } }
+        if s.drivers[d.id - 1].connected { fault = "create the pipelines before Connect." }
+        if s.drivers[d.id - 1].channels.len() == 32 { fault = "a driver has at most 31 pipelines." }
+        if fault != "" { return NetworkPipeline {} }
+        s.drivers[d.id - 1].channels.push(stage.id == 1 || second.id == 1 || third.id == 1)
+        NetworkPipeline { id: s.drivers[d.id - 1].channels.len().to_u32() - 1 }
+    }
+    if fault != "" { Debug.LogError("NetworkDriver.CreatePipeline: $fault") }
+    pipe
+}
+
+/// Connects to a server by its IP address. The payload is the credential of the player, as text. The loopback address
+/// without WithServerCertificateHash uses a plain WebSocket.
+pub fn NetworkDriver.Connect(d: NetworkDriver, endpoint: NetworkEndpoint, payload: Vec<u8> = []) -> NetworkConnection {
+    let plain = endpoint.IsLoopback() && endpoint.Family() == NetworkFamily.Ipv4 && d.IsCreated() && netState().edit { s => s.drivers[d.id - 1].settings.hash.len() == 0 }
+    if !endpoint.IsValid() { Debug.LogError("NetworkDriver.Connect: the endpoint is not valid."); return NetworkConnection {} }
+    let text = payload.to_str() catch { _ => "\u{fffd}" }
+    if text == "\u{fffd}" { Debug.LogError("NetworkDriver.Connect: the payload must be UTF-8 text."); return NetworkConnection {} }
+    d.Connect__String("${if plain { "http" } else { "https" }}://${endpoint.ToString()}/", text)
+}
+/// Own feature, not in Unity: connects to an online multiplayer server by its web address, for example
+/// driver.Connect("https://play.example.com/match", token). It tries UDP (WebTransport) for 3 seconds and then a WebSocket.
+/// http://localhost uses a WebSocket at once. The payload is the credential of the player, such as a login token.
+pub fn NetworkDriver.Connect__String(d: NetworkDriver, url: str, payload: str = "") -> NetworkConnection {
+    let fault = netAddressFault(url)
+    let link = netState().edit { s =>
+        if !netMade(s, d) { fault = "the driver is not created."; return NetworkConnection {} }
+        if s.drivers[d.id - 1].settings.protocol == "" { fault = "the server needs the name of your game protocol. Call settings.WithApplicationProtocol(\"my-game/1\") before NetworkDriver.Create(settings)" }
+        let hello = netHello(s.drivers[d.id - 1].settings.protocol, payload, s.drivers[d.id - 1].channels)
+        if hello.len() > NET_HANDSHAKE_BYTES { fault = "the payload is too long. The handshake has 4096 bytes" }
+        if fault != "" { return NetworkConnection {} }
+        s.ids += 1
+        let id = s.ids
+        let host = url[(url.find("://") ?? 0) + 3..url.len].clone()
+        let plain = s.drivers[d.id - 1].settings.hash.len() > 0 && netLocal(host)
+        let transport = if url.starts_with("http://") { NetworkTransport.WebSocket } else { NetworkTransport.WebTransport }
+        s.drivers[d.id - 1].links.push(NetLink { id, host: id, transport, url: url.clone(), plain, hello: move hello, since: three.time() })
+        s.drivers[d.id - 1].connected = true
+        if transport == NetworkTransport.WebSocket { three.gpu.netOpen(id, three.gpu.WEBSOCKET, "ws${url[4..url.len]}") }
+        else { three.gpu.netOpen(id, three.gpu.WEBTRANSPORT, url, s.drivers[d.id - 1].settings.hash) }
+        NetworkConnection { id }
+    }
+    if fault != "" { Debug.LogError("NetworkDriver.Connect: $fault.") }
+    link
+}
+/// Closes a connection at once. It gives no event. Messages that still wait can be lost: over WebTransport also a small one
+/// of this frame, and over a WebSocket those after the first 64 KiB. For a last message, let the server answer it first.
+pub fn NetworkDriver.Disconnect(d: NetworkDriver, connection: NetworkConnection) -> i32 {
+    if !d.IsCreated() { return StatusCode.NetworkIdMismatch }
+    netState().edit { s =>
+        let i = netLink(s, d, connection.id)
+        if i < s.drivers[d.id - 1].links.len() {
+            netLeave(mut s.drivers[d.id - 1].links[i])
+            s.drivers[d.id - 1].links.retain { link => link.phase != NetPhase.Ended }
+        }
+    }
+    StatusCode.Success
+}
+pub fn NetworkDriver.GetConnectionState(d: NetworkDriver, connection: NetworkConnection) -> NetworkConnection_State {
+    if !d.IsCreated() { return .Disconnected }
+    netState().edit { s =>
+        let i = netLink(s, d, connection.id)
+        if i == s.drivers[d.id - 1].links.len() { return .Disconnected }
+        if s.drivers[d.id - 1].links[i].phase == NetPhase.Ready { .Connected } else { .Connecting }
+    }
+}
+/// Own feature, not in Unity: NetworkTransport.WebTransport (UDP) or NetworkTransport.WebSocket, the path that an open
+/// connection to a multiplayer server uses. NetworkTransport.None after its end.
+pub fn NetworkDriver.GetTransport(d: NetworkDriver, connection: NetworkConnection) -> NetworkTransport {
+    if !d.IsCreated() { return .None }
+    netState().edit { s =>
+        let i = netLink(s, d, connection.id)
+        if i == s.drivers[d.id - 1].links.len() { .None } else { s.drivers[d.id - 1].links[i].transport }
+    }
+}
+
+// The most bytes of one message, or a negative error.
+fn netRoom(s: NetState, d: NetworkDriver, pipe: NetworkPipeline, connection: NetworkConnection) -> i32 {
+    if !netMade(s, d) || connection.id == 0 || pipe.id.to_u64() >= s.drivers[d.id - 1].channels.len() { return StatusCode.NetworkIdMismatch }
+    let i = netLink(s, d, connection.id)
+    if i == s.drivers[d.id - 1].links.len() || s.drivers[d.id - 1].links[i].phase != NetPhase.Ready { return StatusCode.NetworkStateMismatch }
+    (if s.drivers[d.id - 1].channels[pipe.id.to_u64()] { s.drivers[d.id - 1].links[i].limits.message } else { s.drivers[d.id - 1].links[i].datagram }).to_i32()
+}
+pub fn NetworkDriver.GetMaxSupportedPayloadSize(d: NetworkDriver, connection: NetworkConnection, pipe: NetworkPipeline) -> i32 { netState().edit { s => netRoom(s, d, pipe, connection) } }
+/// Starts a message. Write its values, and then call EndSend. 0 is success, and a negative number is a StatusCode.
+pub fn NetworkDriver.BeginSend(d: NetworkDriver, pipe: NetworkPipeline, connection: NetworkConnection, mut writer: DataStreamWriter, requiredPayloadSize: i32 = 0) -> i32 {
+    writer = DataStreamWriter {}
+    let room = d.GetMaxSupportedPayloadSize(connection, pipe)
+    if room < 0 { return room }
+    if requiredPayloadSize > room { return StatusCode.NetworkPacketOverflow }
+    writer = DataStreamWriter.new(if requiredPayloadSize > 0 { requiredPayloadSize } else { room })
+    writer.link = connection.id
+    writer.channel = pipe.id + 1
+    StatusCode.Success
+}
+pub fn NetworkDriver.BeginSend__NetworkConnection(d: NetworkDriver, connection: NetworkConnection, mut writer: DataStreamWriter, requiredPayloadSize: i32 = 0) -> i32 {
+    d.BeginSend(NetworkPipeline {}, connection, mut writer, requiredPayloadSize)
+}
+/// Queues the message for the next ScheduleUpdate. Gives its bytes, or a negative StatusCode: NetworkSendQueueFull when
+/// 1 MiB of reliable messages wait on a slow line.
+pub fn NetworkDriver.EndSend(d: NetworkDriver, writer: DataStreamWriter) -> i32 {
+    if !writer.made || writer.link == 0 { return StatusCode.NetworkSendHandleInvalid }
+    if writer.failed { return StatusCode.NetworkPacketOverflow }
+    netState().edit { s =>
+        let room = netRoom(s, d, NetworkPipeline { id: writer.channel - 1 }, NetworkConnection { id: writer.link })
+        if room < 0 { return room }
+        let reliable = s.drivers[d.id - 1].channels[writer.channel.to_u64() - 1]
+        let i = netLink(s, d, writer.link)
+        netQueue(mut s.drivers[d.id - 1].links[i], writer.channel, writer.data, reliable)
+    }
+}
+fn netQueue(mut link: NetLink, channel: u32, bytes: Vec<u8>, reliable: bool) -> i32 {
+    let size = bytes.len() + NET_HEADER
+    if reliable {
+        if link.reliableBytes + link.waiting + link.sent + size > link.limits.queue { return StatusCode.NetworkSendQueueFull }
+        link.reliableBytes += size
+        link.reliable.push(NetMessage { channel, bytes: bytes.clone() })
+    } else {
+        if link.unreliable.len() >= link.limits.datagrams { let _ = link.unreliable.remove(0) ?? NetMessage { channel, bytes: [] }; if link.kept > 0 { link.kept -= 1 } }
+        link.unreliable.push(NetMessage { channel, bytes: bytes.clone() })
+    }
+    size.to_i32()
+}
+pub fn NetworkDriver.AbortSend(d: NetworkDriver, writer: DataStreamWriter) {}
+
+/// The next event of all connections, or NetworkEvent.Type.Empty. ScheduleUpdate throws away the events that you leave.
+pub fn NetworkDriver.PopEvent(d: NetworkDriver, mut connection: NetworkConnection, mut reader: DataStreamReader) -> NetworkEvent_Type {
+    let pipe = NetworkPipeline {}
+    d.PopEvent__NetworkPipeline(mut connection, mut reader, mut pipe)
+}
+pub fn NetworkDriver.PopEvent__NetworkPipeline(d: NetworkDriver, mut connection: NetworkConnection, mut reader: DataStreamReader, mut pipe: NetworkPipeline) -> NetworkEvent_Type {
+    connection = NetworkConnection {}
+    netPop(d, 0, mut connection, mut reader, mut pipe)
+}
+/// The next event of one connection, or NetworkEvent.Type.Empty.
+pub fn NetworkDriver.PopEventForConnection(d: NetworkDriver, connection: NetworkConnection, mut reader: DataStreamReader) -> NetworkEvent_Type {
+    let pipe = NetworkPipeline {}
+    d.PopEventForConnection__NetworkPipeline(connection, mut reader, mut pipe)
+}
+pub fn NetworkDriver.PopEventForConnection__NetworkPipeline(d: NetworkDriver, connection: NetworkConnection, mut reader: DataStreamReader, mut pipe: NetworkPipeline) -> NetworkEvent_Type {
+    let from = connection
+    if connection.id == 0 { reader = DataStreamReader {}; return .Empty }
+    netPop(d, connection.id, mut from, mut reader, mut pipe)
+}
+// The next event of the connection `only`, or of all with 0.
+fn netPop(d: NetworkDriver, only: u32, mut connection: NetworkConnection, mut reader: DataStreamReader, mut pipe: NetworkPipeline) -> NetworkEvent_Type {
+    reader = DataStreamReader {}
+    pipe = NetworkPipeline {}
+    if !d.IsCreated() { return .Empty }
+    netState().edit { s =>
+        // `first` is the first event that waits. A game reads one connection to its end, so its search goes on at `next`.
+        let from = if only != 0 && s.drivers[d.id - 1].only == only { s.drivers[d.id - 1].next } else { s.drivers[d.id - 1].first }
+        for i: u64 in from..s.drivers[d.id - 1].events.len() {
+            if s.drivers[d.id - 1].events[i].popped || (only != 0 && s.drivers[d.id - 1].events[i].link != only) { continue }
+            s.drivers[d.id - 1].events[i].popped = true
+            s.drivers[d.id - 1].only = only
+            s.drivers[d.id - 1].next = i + 1
+            while s.drivers[d.id - 1].first < s.drivers[d.id - 1].events.len() && s.drivers[d.id - 1].events[s.drivers[d.id - 1].first].popped { s.drivers[d.id - 1].first += 1 }
+            connection = NetworkConnection { id: s.drivers[d.id - 1].events[i].link }
+            reader = DataStreamReader { data: std.mem.take(mut s.drivers[d.id - 1].events[i].bytes), made: true }
+            if s.drivers[d.id - 1].events[i].channel > 0 { pipe = NetworkPipeline { id: s.drivers[d.id - 1].events[i].channel - 1 } }
+            return s.drivers[d.id - 1].events[i].type
+        }
+        .Empty
+    }
+}
+pub fn NetworkDriver.GetEventQueueSizeForConnection(d: NetworkDriver, connection: NetworkConnection) -> i32 {
+    if !d.IsCreated() { return 0 }
+    netState().edit { s =>
+        let count = 0i32
+        for e in s.drivers[d.id - 1].events { if e.link == connection.id && !e.popped { count += 1 } }
+        count
+    }
+}
+
+/// Reads what the server sent, makes the events of PopEvent and sends the queued messages. Call it one time in each
+/// Update: driver.ScheduleUpdate().Complete().
+pub fn NetworkDriver.ScheduleUpdate(d: NetworkDriver, dependency: JobHandle = JobHandle {}) -> JobHandle {
+    if !d.IsCreated() { return JobHandle {} }
+    let faults: Vec<str> = []
+    netState().edit { s =>
+        let driver = d.id - 1
+        s.drivers[driver].events.clear()
+        s.drivers[driver].first = 0
+        s.drivers[driver].next = 0
+        s.drivers[driver].only = 0
+        let now = three.time()
+        let channels = s.drivers[driver].channels.clone()
+        let protocol = s.drivers[driver].settings.protocol.clone()
+        let events: Vec<NetArrival> = []
+        for i: u64 in 0..s.drivers[driver].links.len() {
+            let inbox = std.mem.take(mut s.drivers[driver].links[i].inbox)
+            s.drivers[driver].links[i].inboxBytes = 0
+            s.drivers[driver].links[i].inboxDatagrams = 0
+            for input in inbox {
+                if input.kind == 49 && s.drivers[driver].links[i].phase == NetPhase.Opening && s.drivers[driver].links[i].transport == NetworkTransport.WebTransport {
+                    s.ids += 1
+                    netFallback(mut s.drivers[driver].links[i], s.ids)
+                    // The rest is from the old connection.
+                    break
+                }
+                netInput(mut s.drivers[driver].links[i], input, protocol, channels, mut events)
+            }
+            let age = now - s.drivers[driver].links[i].since
+            let phase = s.drivers[driver].links[i].phase
+            if age >= NET_CONNECT_TIME && phase != NetPhase.Ready && phase != NetPhase.Ended {
+                netEnd(mut s.drivers[driver].links[i], if phase == NetPhase.Opening { DisconnectReason.MaxConnectionAttempts } else { DisconnectReason.Timeout }, "no answer after 10 seconds", true)
+            } else if age >= NET_UDP_TIME && phase == NetPhase.Opening && s.drivers[driver].links[i].transport == NetworkTransport.WebTransport {
+                three.gpu.netClose(s.drivers[driver].links[i].host, "")
+                s.ids += 1
+                netFallback(mut s.drivers[driver].links[i], s.ids)
+            }
+            netFlush(mut s.drivers[driver].links[i])
+            if s.drivers[driver].links[i].phase == NetPhase.Ended {
+                let (id, reason) = (s.drivers[driver].links[i].id, s.drivers[driver].links[i].reason)
+                if s.drivers[driver].links[i].fault != "" { faults.push(s.drivers[driver].links[i].fault.clone()) }
+                events.push(NetArrival { link: id, type: .Disconnect, channel: 0, bytes: [reason] })
+            }
+        }
+        s.drivers[driver].links.retain { link => link.phase != NetPhase.Ended }
+        s.drivers[driver].events = move events
+    }
+    for fault in faults { Debug.LogWarning("NetworkDriver: the connection ended: $fault") }
+    JobHandle {}
+}
+/// Sends the queued messages now, without reading.
+pub fn NetworkDriver.ScheduleFlushSend(d: NetworkDriver, dependency: JobHandle = JobHandle {}) -> JobHandle {
+    if d.IsCreated() { netState().edit { s => for i: u64 in 0..s.drivers[d.id - 1].links.len() { netFlush(mut s.drivers[d.id - 1].links[i]) } } }
+    JobHandle {}
+}
+
+fn netFallback(mut link: NetLink, host: u32) {
+    link.host = host
+    link.transport = .WebSocket
+    link.streams.clear()
+    three.gpu.netOpen(host, three.gpu.WEBSOCKET, "${if link.plain { "ws" } else { "wss" }}${link.url[5..link.url.len]}")
+}
+// Ends a connection with one Disconnect event. `close` tells the host, which has already closed it otherwise.
+fn netEnd(mut link: NetLink, reason: u8, fault: str, close: bool) {
+    if link.phase == NetPhase.Ended { return }
+    if close { three.gpu.netClose(link.host, fault) }
+    link.phase = .Ended
+    link.reason = reason
+    link.fault = fault.clone()
+}
+fn netStop(mut link: NetLink, fault: str) { netEnd(mut link, DisconnectReason.ProtocolError, fault, true) }
+// The game leaves. The queue goes to the host, up to the limit of a slow line, and then the host closes at once.
+fn netLeave(mut link: NetLink) {
+    if link.phase == NetPhase.Ended { return }
+    netFlush(mut link)
+    three.gpu.netClose(link.host, "")
+    link.phase = .Ended
+}
+
+fn netInput(mut link: NetLink, input: NetInput, protocol: str, channels: Vec<bool>, mut events: Vec<NetArrival>) {
+    if link.phase == NetPhase.Ended { return }
+    let socket = link.transport == NetworkTransport.WebSocket
+    if input.kind == 48 && link.phase == NetPhase.Opening {
+        if !socket {
+            if input.code.to_u64() <= NET_HEADER { netStop(mut link, "the server takes no datagrams"); return }
+            link.datagram = std.num.min(input.code.to_u64() - NET_HEADER, NET_MESSAGE_BYTES)
+            link.streams = Vec.filled(channels.len() + 1, [])
+            three.gpu.netStream(link.host, NET_CONTROL)
+        }
+        netSendFrame(mut link, NET_HELLO, 0, link.hello.clone(), true)
+        link.phase = .Hello
+    } else if input.kind == 49 {
+        let text = if input.text == "" { "the server closed it" } else { input.text.clone() }
+        if link.phase == NetPhase.Ready { netEnd(mut link, DisconnectReason.ClosedByRemote, "", false) }
+        else if link.phase == NetPhase.Opening { netEnd(mut link, DisconnectReason.MaxConnectionAttempts, "no server answered: $text", false) }
+        else { netEnd(mut link, DisconnectReason.AuthenticationFailure, "the server refused it: $text", false) }
+    } else if input.kind == 51 && socket {
+        // One message is one frame.
+        if input.bytes.len() < NET_HEADER { netStop(mut link, "a frame is too short"); return }
+        let .Some(head) = netHead(input.bytes, 0) else { netStop(mut link, "a frame has a bad header"); return }
+        if input.bytes.len() != NET_HEADER + head.length { netStop(mut link, "a frame has a bad length"); return }
+        netTake(mut link, head, input.bytes.slice(NET_HEADER, input.bytes.len()), protocol, channels, mut events)
+    } else if input.kind == 51 && input.stream == 0 {
+        // A broken datagram is a lost one.
+        if link.phase != NetPhase.Ready || input.bytes.len() < NET_HEADER { return }
+        let .Some(head) = netHead(input.bytes, 0) else { return }
+        if head.kind != NET_DATA || input.bytes.len() != NET_HEADER + head.length || head.channel.to_u64() > channels.len() || channels[head.channel.to_u64() - 1] { return }
+        events.push(NetArrival { link: link.id, type: .Data, channel: head.channel, bytes: input.bytes.slice(NET_HEADER, input.bytes.len()) })
+    } else if input.kind == 51 {
+        let stream = input.stream.to_u64()
+        if stream > link.streams.len() { return }
+        if input.bytes.len() == 0 {
+            // The server can end the stream of the handshake. The end of a channel is the end of the connection.
+            if stream != NET_CONTROL.to_u64() || link.phase == NetPhase.Hello { netEnd(mut link, if link.phase == NetPhase.Ready { DisconnectReason.ClosedByRemote } else { DisconnectReason.AuthenticationFailure }, if link.phase == NetPhase.Ready { "" } else { "the server refused it" }, true) }
+            return
+        }
+        if stream == NET_CONTROL.to_u64() && link.phase != NetPhase.Hello { return }
+        for b in input.bytes { link.streams[stream - 1].push(b) }
+        netStreams(mut link, protocol, channels, mut events)
+    }
+}
+// Takes the whole frames out of the streams: of the one stream that answers in the handshake, and then of all channels.
+fn netStreams(mut link: NetLink, protocol: str, channels: Vec<bool>, mut events: Vec<NetArrival>) {
+    let stream: u64 = 0
+    let at: u64 = 0
+    while link.phase != NetPhase.Ended && stream < link.streams.len() {
+        let phase = link.phase
+        if phase != NetPhase.Ready { stream = link.bind.to_u64() } else if stream == 0 { stream = 1 }
+        if stream == link.streams.len() { break }
+        let size = link.streams[stream].len()
+        let limit = if phase == NetPhase.Ready { link.limits.message } else { NET_HANDSHAKE_BYTES }
+        let whole = false
+        if size >= at + NET_HEADER {
+            let .Some(head) = netHead(link.streams[stream], at) else { netStop(mut link, "a frame has a bad header"); return }
+            if head.length > limit || (phase != NetPhase.Hello && head.channel.to_u64() != stream) { netStop(mut link, "a frame has a bad length or channel"); return }
+            if size >= at + NET_HEADER + head.length {
+                whole = true
+                let payload = link.streams[stream].slice(at + NET_HEADER, at + NET_HEADER + head.length)
+                at += NET_HEADER + head.length
+                netTake(mut link, head, payload, protocol, channels, mut events)
+            }
+        }
+        if whole && link.phase == phase && phase == NetPhase.Ready { continue }
+        // The handshake goes on with another stream, so the rest of this one stays for later.
+        if at > 0 { link.streams[stream] = link.streams[stream].slice(at, size) }
+        at = 0
+        if phase == NetPhase.Ready { stream += 1 } else if whole { stream = 0 } else { break }
+    }
+    for waiting in link.streams {
+        if waiting.len() > NET_QUEUE_BYTES && link.phase != NetPhase.Ended { netStop(mut link, "the server sent too much in the handshake"); return }
+    }
+}
+// One good frame of a stream or of a WebSocket.
+fn netTake(mut link: NetLink, head: NetHead, payload: Vec<u8>, protocol: str, channels: Vec<bool>, mut events: Vec<NetArrival>) {
+    if link.phase == NetPhase.Hello {
+        if head.kind != NET_WELCOME || head.channel != 0 { netStop(mut link, "the server did not answer with WELCOME"); return }
+        let .Some(limits) = netWelcome(payload, protocol, channels) else { netStop(mut link, "the WELCOME of the server does not fit to this game"); return }
+        link.limits = limits
+        netBind(mut link, channels, mut events)
+    } else if link.phase == NetPhase.Binding {
+        if head.kind != NET_BOUND || head.channel != link.bind || head.length != 0 { netStop(mut link, "the server did not answer with BOUND"); return }
+        netBind(mut link, channels, mut events)
+    } else {
+        if head.kind != NET_DATA || head.channel.to_u64() > channels.len() { netStop(mut link, "a frame has a bad kind or channel"); return }
+        if channels[head.channel.to_u64() - 1] && head.length > link.limits.message { netStop(mut link, "a message is too long"); return }
+        events.push(NetArrival { link: link.id, type: .Data, channel: head.channel, bytes: payload.clone() })
+    }
+}
+// Binds the next reliable channel. After the last one the connection is ready.
+fn netBind(mut link: NetLink, channels: Vec<bool>, mut events: Vec<NetArrival>) {
+    for c: u64 in link.bind.to_u64()..channels.len() {
+        if !channels[c] { continue }
+        link.bind = c.to_u32() + 1
+        link.phase = .Binding
+        if link.transport == NetworkTransport.WebTransport { three.gpu.netStream(link.host, link.bind + 1) }
+        netSendFrame(mut link, NET_BIND, link.bind, [], true)
+        return
+    }
+    link.phase = .Ready
+    events.push(NetArrival { link: link.id, type: .Connect, channel: 0, bytes: [] })
+}
+
+fn netSendFrame(mut link: NetLink, kind: u32, channel: u32, payload: Vec<u8>, reliable: bool) {
+    let stream = if !reliable || link.transport == NetworkTransport.WebSocket { 0u32 } else { channel + 1 }
+    three.gpu.netSend(link.host, stream, netFrame(kind, channel, payload))
+    if stream != 0 || link.transport == NetworkTransport.WebSocket { link.sent += NET_HEADER + payload.len() }
+}
+// Sends the queues. Datagrams go at once. On a slow line the rest waits here, where a new unreliable message can replace
+// an old one.
+fn netFlush(mut link: NetLink) {
+    if link.phase != NetPhase.Ready { return }
+    let socket = link.transport == NetworkTransport.WebSocket
+    // With room on the socket at the start, one reliable message and the newest unreliable message of each channel go out whatever they cost.
+    let room = socket && link.waiting + link.sent <= NET_SLOW_BYTES
+    let count: u64 = 0
+    // One reliable message goes before the unreliable ones, so their burst cannot hold it.
+    if room && count < link.reliable.len() {
+        netSendFrame(mut link, NET_DATA, link.reliable[count].channel, link.reliable[count].bytes.clone(), true)
+        link.reliableBytes -= link.reliable[count].bytes.len() + NET_HEADER
+        count += 1
+    }
+    // Messages kept from a blocked frame start the queue. One goes out only when no later message has its channel.
+    let kept = link.kept
+    let messages = std.mem.take(mut link.unreliable)
+    for i: u64 in 0..messages.len() {
+        if !socket || link.waiting + link.sent <= NET_SLOW_BYTES {
+            let stale = false
+            if socket && i < kept { for k: u64 in i + 1..messages.len() { if messages[k].channel == messages[i].channel { stale = true } } }
+            if !stale { netSendFrame(mut link, NET_DATA, messages[i].channel, messages[i].bytes, false) }
+            continue
+        }
+        let newest = true
+        for k: u64 in i + 1..messages.len() { if messages[k].channel == messages[i].channel { newest = false } }
+        if newest {
+            if room { netSendFrame(mut link, NET_DATA, messages[i].channel, messages[i].bytes, false) } else { link.unreliable.push(messages[i].clone()) }
+        }
+    }
+    link.kept = link.unreliable.len()
+    while count < link.reliable.len() && link.waiting + link.sent <= NET_SLOW_BYTES {
+        netSendFrame(mut link, NET_DATA, link.reliable[count].channel, link.reliable[count].bytes.clone(), true)
+        link.reliableBytes -= link.reliable[count].bytes.len() + NET_HEADER
+        count += 1
+    }
+    if count > 0 { link.reliable = link.reliable.slice(count, link.reliable.len()) }
+}
+
+pub fn NetworkConnection.IsCreated(c: NetworkConnection) -> bool { c.id != 0 }
+pub fn NetworkConnection.Close(c: NetworkConnection, driver: NetworkDriver) -> i32 { driver.Disconnect(c) }
+pub fn NetworkConnection.Disconnect(c: NetworkConnection, driver: NetworkDriver) -> i32 { driver.Disconnect(c) }
+pub fn NetworkConnection.GetState(c: NetworkConnection, driver: NetworkDriver) -> NetworkConnection_State { driver.GetConnectionState(c) }
+pub fn NetworkConnection.PopEvent(c: NetworkConnection, driver: NetworkDriver, mut stream: DataStreamReader) -> NetworkEvent_Type { driver.PopEventForConnection(c, mut stream) }
+pub fn NetworkConnection.PopEvent__NetworkPipeline(c: NetworkConnection, driver: NetworkDriver, mut stream: DataStreamReader, mut pipeline: NetworkPipeline) -> NetworkEvent_Type { driver.PopEventForConnection__NetworkPipeline(c, mut stream, mut pipeline) }
+pub fn NetworkConnection.Equals(c: NetworkConnection, o: NetworkConnection) -> bool { c.id == o.id }
+pub fn NetworkConnection.op_Equality(lhs: NetworkConnection, rhs: NetworkConnection) -> bool { lhs.id == rhs.id }
+pub fn NetworkConnection.op_Inequality(lhs: NetworkConnection, rhs: NetworkConnection) -> bool { lhs.id != rhs.id }

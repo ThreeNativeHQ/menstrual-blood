@@ -147,7 +147,7 @@ pub fn canvasRegister() {
     registerComponent(37,(std.mem.size_of<CanvasData>()+7)/8*8)
     registerComponent(38,(std.mem.size_of<GroupData>()+7)/8*8)
     registerComponent(39,(std.mem.size_of<DrawData>()+7)/8*8)
-    registerComponent(100,(std.mem.size_of<TextData>()+7)/8*8)
+    registerComponent(100,(std.mem.size_of<TextData>()+7)/8*8,.Some(textDrop),.Some(textRowClone))
     registerComponent(93,(std.mem.size_of<MaskData>()+7)/8*8)
     registerComponent(108,(std.mem.size_of<SortingData>()+7)/8*8)
     let state=std.web.Ref.new(CanvasState {})
@@ -396,7 +396,7 @@ fn canvasPixelRect(c:Canvas) -> Rect {
         if d.renderMode==RenderMode.ScreenSpaceCamera {
             let cam=Camera { id:d.worldCamera }
             if cam.id!=0 {
-                let r=cam.pixelRect()
+                let r=cam.area()
                 return Rect { x:r.x,y:r.y,width:r.width,height:r.height }
             }
         }
@@ -435,7 +435,7 @@ fn canvasWorldScale(c:Canvas) -> f32 {
     if d.renderMode==RenderMode.ScreenSpaceOverlay { return s }
     let cam=Camera { id:d.worldCamera }
     if cam.id==0 { return s }
-    let r=cam.pixelRect()
+    let r=cam.area()
     let px=if r.height>0.0f32 { r.height } else { 1.0f32 }
     let target=cam.targetTexture()
     let full=if target.id!=0 { target.height().to_f32() } else { Screen.height().to_f32() }

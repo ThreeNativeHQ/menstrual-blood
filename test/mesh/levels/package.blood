@@ -1,0 +1,7 @@
+Package {
+    name: "levels"
+    src: "."
+    entry: "levels.root"
+    deps: [Dep { name: "UnityEngine", caps: [] }]
+    caps: []
+}

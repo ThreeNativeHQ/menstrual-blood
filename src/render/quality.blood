@@ -87,7 +87,10 @@ pub fn QualitySettings.setMaxQueuedFrames(value:i32) { renderState().edit { s =>
 pub fn QualitySettings.maximumLODLevel() -> i32 { renderState().edit { s => s.quality[s.qualityLevel.to_u64()].maximumLODLevel } }
 pub fn QualitySettings.setMaximumLODLevel(value:i32) { renderState().edit { s => s.quality[s.qualityLevel.to_u64()].maximumLODLevel=std.num.max(value,0i32) } }
 pub fn QualitySettings.meshLodThreshold() -> f32 { renderState().edit { s => s.quality[s.qualityLevel.to_u64()].meshLodThreshold } }
-pub fn QualitySettings.setMeshLodThreshold(value:f32) { renderState().edit { s => s.quality[s.qualityLevel.to_u64()].meshLodThreshold=value } }
+pub fn QualitySettings.setMeshLodThreshold(value:f32) {
+    renderState().edit { s => s.quality[s.qualityLevel.to_u64()].meshLodThreshold=value }
+    renderLevelsChanged()
+}
 pub fn QualitySettings.particleRaycastBudget() -> i32 { renderState().edit { s => s.quality[s.qualityLevel.to_u64()].particleRaycastBudget } }
 pub fn QualitySettings.setParticleRaycastBudget(value:i32) { renderState().edit { s => s.quality[s.qualityLevel.to_u64()].particleRaycastBudget=value } }
 pub fn QualitySettings.pixelLightCount() -> i32 { renderState().edit { s => s.quality[s.qualityLevel.to_u64()].pixelLightCount } }

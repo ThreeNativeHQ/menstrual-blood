@@ -204,7 +204,7 @@ fn textureSpriteRegister() {
 }
 fn textureSpritesChanged() { if stateRoot(9)!=0 { textureState().edit { s => s.spritesDirty=true } } }
 pub fn textureSpriteMaterialsMade() -> u64 { if stateRoot(9)==0 { 0 } else { textureState().edit { s => s.spriteMaterialsMade } } }
-fn textureSpriteDrop(row:u64) { textureSpritesChanged() }
+fn textureSpriteDrop(row:u64) { bindingDrop(row); textureSpritesChanged() }
 fn textureSpriteClone(from:u64,to:u64) {
     for i:u64 in 0..(std.mem.size_of<SpriteData>()+7)/8 { std.web.store<u64>(to+i*8,std.web.load<u64>(from+i*8)) }
     textureSpritesChanged()

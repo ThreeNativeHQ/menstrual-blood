@@ -1,6 +1,6 @@
 #!/bin/bash
 # tools/meshopt/build <workspace> [<blood build arguments>]
-# Adds the vertex cache and vertex fetch parts of meshoptimizer (MIT) to std of a build. The same pattern as the
+# Adds the vertex cache, vertex fetch and simplifier parts of meshoptimizer (MIT) to std of a build. The same pattern as the
 # Box3D link, with tools/link-c.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -25,9 +25,9 @@ if [[ $(cat "$dir/key" 2>/dev/null || :) != "$key" ]]; then
         git -C .cache/source checkout -q FETCH_HEAD
     fi
     [[ $(git -C .cache/source rev-parse HEAD) == "$rev" ]]
-    for source in .cache/source/src/{allocator,vcacheoptimizer,vfetchoptimizer}.cpp shim.cpp; do
+    for source in .cache/source/src/{allocator,simplifier,vcacheoptimizer,vfetchoptimizer}.cpp shim.cpp; do
         name=${source##*/}
-        clang++ -O3 -DNDEBUG -DMESHOPTIMIZER_ALLOC_NOCACHE -std=c++14 -fno-exceptions -fno-rtti -fno-threadsafe-statics -I.cache/source/src "${flags[@]}" -c "$source" -o "$dir/${name%.cpp}.o"
+        clang++ -O3 -DNDEBUG -DMESHOPTIMIZER_ALLOC_NOCACHE -std=c++14 -fno-exceptions -fno-rtti -fno-threadsafe-statics -fno-math-errno -I.cache/source/src "${flags[@]}" -c "$source" -o "$dir/${name%.cpp}.o"
     done
     echo "$key" > "$dir/key"
 fi

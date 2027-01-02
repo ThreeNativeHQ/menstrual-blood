@@ -1,0 +1,166 @@
+// Each way in which a node can keep a level of detail while the level pass does not reach it, for
+// test/mesh.mjs levels (PRD-042). The test presses one key, A for the first row, and the app runs that row: two
+// objects draw a reduced level, the row does its action, a script edits the mesh, and then one object is cloned.
+// With Space held too, the mesh is that of an imported model, which loses its levels with the edit. Without it, the
+// mesh has levels of a script (SetLods), which stay.
+namespace holders
+pub fn root() {}
+pub struct Driver { component: Component }
+pub struct State {
+    points: Vec<Vector3> = []
+    mesh: Mesh
+    material: Material
+    camera: Camera
+    item: GameObject = GameObject {}
+    other: GameObject = GameObject {}
+    clone: GameObject = GameObject {}
+    row: i32 = -1
+    frame: i32 = 0
+}
+fn state() -> std.web.Ref<State> { std.web.Ref.from_id<State>(std.web.load<u64>(UnityEngine.stateRoot(29))) }
+
+const RINGS: i32 = 32
+const SEGMENTS: i32 = 64
+const ROWS: i32 = 14
+
+// A unit sphere with three index lists: every vertex, every second and every fourth one.
+fn ball(mut points: Vec<Vector3>) -> Mesh {
+    let triangles: Vec<i32> = []
+    let ranges: Vec<MeshLodRange> = []
+    for r in 0..RINGS + 1 {
+        let a = Mathf.PI * r.to_f32() / RINGS.to_f32()
+        for s in 0..SEGMENTS + 1 {
+            let b = 2.0f32 * Mathf.PI * s.to_f32() / SEGMENTS.to_f32()
+            points.push(Vector3.new(Mathf.Sin(a) * Mathf.Cos(b), Mathf.Cos(a), Mathf.Sin(a) * Mathf.Sin(b)))
+        }
+    }
+    for level in 0..3i32 {
+        let step = 1i32 << level
+        let start = triangles.len().to_u32()
+        for r in 0..RINGS / step {
+            for s in 0..SEGMENTS / step {
+                let at = r * step * (SEGMENTS + 1) + s * step
+                let below = at + step * (SEGMENTS + 1)
+                triangles.push(at); triangles.push(at + step); triangles.push(below)
+                triangles.push(at + step); triangles.push(below + step); triangles.push(below)
+            }
+        }
+        ranges.push(MeshLodRange.new(start, triangles.len().to_u32() - start))
+    }
+    let mesh = Mesh.new()
+    mesh.vertices = points.view_of()
+    mesh.triangles = triangles.view_of()
+    mesh.RecalculateNormals()
+    mesh.lodCount = 3
+    mesh.lodSelectionCurve = Mesh.LodSelectionCurve.new(1.0f32, 8.0f32)
+    mesh.SetLods(ranges.view_of(), 0)
+    mesh
+}
+
+fn model(name: str, mesh: Mesh, material: Material, x: f32) -> GameObject {
+    let item = GameObject.new(name)
+    item.AddComponent<MeshFilter>().sharedMesh = mesh
+    item.AddComponent<MeshRenderer>().sharedMaterial = material
+    item.transform.position = Vector3.new(x, 0, 6)
+    item
+}
+
+pub fn RuntimeInitializeOnLoadMethod() {
+    let camera = GameObject.new("Camera").AddComponent<Camera>()
+    camera.fieldOfView = 60
+    let points: Vec<Vector3> = []
+    let mesh = ball(mut points)
+    let at = std.web.cells<u64>(1)
+    std.web.store<u64>(at, std.web.Ref.new(State { points, mesh, material: Material.new(Shader.Find("Unlit/Color")), camera }).id())
+    UnityEngine.setStateRoot(29, at)
+    let _ = GameObject.new("Driver").AddComponent<Driver>()
+}
+
+fn batch(mut s: State) {
+    let root = GameObject.new("root")
+    s.item.transform.SetParent(root.transform)
+    s.other.transform.SetParent(root.transform)
+    StaticBatchingUtility.Combine(root)
+}
+
+// What the row does with its objects while they draw level 1.
+fn action(mut s: State) {
+    if s.row == 0 || s.row == 13 { batch(mut s) }
+    if s.row == 2 { s.item.GetComponent<MeshRenderer>().forceMeshLod = 0 }
+    if s.row == 3 { s.item.SetActive(false) }
+    if s.row == 4 { s.item.GetComponent<MeshRenderer>().enabled = false }
+    if s.row == 5 { Object.Destroy(s.item.GetComponent<MeshRenderer>()) }
+    if s.row == 6 { Object.Destroy(s.item.GetComponent<MeshFilter>()) }
+    if s.row == 7 {
+        Object.DontDestroyOnLoad(s.item)
+        Object.DontDestroyOnLoad(s.camera.gameObject)
+        Object.DontDestroyOnLoad(GameObject.Find("Driver"))
+        let old = UnityEngine.SceneManagement.SceneManager.GetActiveScene()
+        let more = UnityEngine.SceneManagement.SceneManager.CreateScene("more")
+        let _ = UnityEngine.SceneManagement.SceneManager.SetActiveScene(more)
+        let _ = UnityEngine.SceneManagement.SceneManager.UnloadSceneAsync(old)
+    }
+    if s.row == 8 { s.camera.enabled = false }
+    if s.row == 9 { Object.Destroy(s.camera.gameObject) }
+    if s.row == 10 {
+        let far = GameObject.new("Far").AddComponent<Camera>()
+        far.fieldOfView = 60
+        far.depth = 1
+        far.clearFlags = CameraClearFlags.Depth
+        far.transform.position = Vector3.new(0, 0, -20)
+    }
+    if s.row == 11 {
+        GameObject.new("collider").AddComponent<MeshCollider>().sharedMesh = s.mesh
+        GameObject.new("second filter").AddComponent<MeshFilter>().sharedMesh = s.mesh
+    }
+    if s.row == 13 { Object.Destroy(s.item.GetComponent<MeshFilter>()) }
+}
+
+fn Driver.Update(mut this: Driver) {
+    state().edit { s =>
+        if s.row < 0 {
+            for k in 0..ROWS { if Input.GetKeyDown(KeyCode.A + k) { s.row = k } }
+            if s.row < 0 { return }
+            let imported = Input.GetKey(KeyCode.Space)
+            if imported {
+                s.mesh = Resources.Load<GameObject>("models/bumpy").GetComponentInChildren<MeshFilter>(true).sharedMesh
+                s.points.clear()
+                for p in s.mesh.vertices { s.points.push(p) }
+            }
+            if s.row == 1 || s.row == 2 { s.material.enableInstancing = true }
+            // An imported mesh draws a reduced level only far away.
+            let z = if imported { 30.0f32 } else { 6.0f32 }
+            s.item = model("item", s.mesh, s.material, -1.5f32)
+            s.other = model("other", s.mesh, s.material, 1.5f32)
+            s.item.transform.position = Vector3.new(-1.5f32, 0, z)
+            s.other.transform.position = Vector3.new(1.5f32, 0, z)
+            // An imported mesh selects its level by distance, and `forceMeshLod` knows only the full mesh there.
+            if !imported {
+                s.item.GetComponent<MeshRenderer>().forceMeshLod = 1
+                s.other.GetComponent<MeshRenderer>().forceMeshLod = 1
+            }
+            Debug.Log("row started")
+            return
+        }
+        s.frame += 1
+        if s.row == 11 { Graphics.DrawMesh(s.mesh, Matrix4x4.Translate(Vector3.new(0, -1.5f32, 6)), s.material, 0) }
+        if s.frame == 3 { action(mut s) }
+        if s.frame == 6 {
+            if s.row == 12 { s.mesh.Clear() } else { s.mesh.vertices = s.points.view_of() }
+        }
+        if s.frame == 9 { Debug.Log("row edited") }
+        if s.frame == 10 {
+            s.clone = Object.Instantiate(s.item)
+            s.clone.transform.position = Vector3.new(0, 1.5f32, s.item.transform.position.z)
+            s.clone.SetActive(true)
+            Debug.Log("row cloned")
+        }
+        if s.frame == 13 {
+            if s.row == 3 { s.item.SetActive(true) }
+            if s.row == 4 { s.item.GetComponent<MeshRenderer>().enabled = true }
+            if s.row == 8 { s.camera.enabled = true }
+            if s.row == 9 { GameObject.new("Camera").AddComponent<Camera>().fieldOfView = 60 }
+        }
+        if s.frame == 18 { Debug.Log("row done") }
+    }
+}

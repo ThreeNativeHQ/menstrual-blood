@@ -1,0 +1,7 @@
+Package {
+    name: "clones"
+    src: "."
+    entry: "clones.root"
+    deps: [Dep { name: "UnityEngine", caps: [] }]
+    caps: []
+}

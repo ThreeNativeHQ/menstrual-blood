@@ -1,0 +1,625 @@
+// What a game keeps from the scene, and what the engine keeps for its levels of detail, for test/bridge.mjs
+// (PRD-042). One key for each row, A to X. No row calls ThreeBlood.renderer(), and only the rows that walk
+// the scene call ThreeBlood.scene().
+namespace kept
+pub fn root() {}
+pub struct Driver { component: Component }
+pub struct State {
+    mesh: Mesh
+    item: GameObject = GameObject {}
+    other: GameObject = GameObject {}
+    wall: GameObject = GameObject {}
+    material: Material = Material {}
+    material2: Material = Material {}
+    geometry: Option<three.BufferGeometry> = .None
+    position: Option<three.BufferAttribute> = .None
+    indices: Option<three.BufferAttribute> = .None
+    row: i32
+    frame: i32 = 0
+    edits: i32 = 0
+}
+fn state() -> std.web.Ref<State> { std.web.Ref.from_id<State>(std.web.load<u64>(UnityEngine.stateRoot(29))) }
+
+const RINGS: i32 = 32
+const SEGMENTS: i32 = 64
+
+// A unit sphere with three index lists: every vertex, every second and every fourth one.
+fn ball(levels: bool) -> Mesh {
+    let points: Vec<Vector3> = []
+    let triangles: Vec<i32> = []
+    let ranges: Vec<MeshLodRange> = []
+    for r in 0..RINGS + 1 {
+        let a = Mathf.PI * r.to_f32() / RINGS.to_f32()
+        for s in 0..SEGMENTS + 1 {
+            let b = 2.0f32 * Mathf.PI * s.to_f32() / SEGMENTS.to_f32()
+            points.push(Vector3.new(Mathf.Sin(a) * Mathf.Cos(b), Mathf.Cos(a), Mathf.Sin(a) * Mathf.Sin(b)))
+        }
+    }
+    for level in 0..3i32 {
+        let step = 1i32 << level
+        let start = triangles.len().to_u32()
+        for r in 0..RINGS / step {
+            for s in 0..SEGMENTS / step {
+                let at = r * step * (SEGMENTS + 1) + s * step
+                let below = at + step * (SEGMENTS + 1)
+                triangles.push(at); triangles.push(at + step); triangles.push(below)
+                triangles.push(at + step); triangles.push(below + step); triangles.push(below)
+            }
+        }
+        ranges.push(MeshLodRange.new(start, triangles.len().to_u32() - start))
+    }
+    let mesh = Mesh.new()
+    mesh.vertices = points.view_of()
+    mesh.triangles = triangles.view_of()
+    mesh.RecalculateNormals()
+    if !levels {
+        mesh.triangles = triangles.view_of()
+        return mesh
+    }
+    mesh.lodCount = 3
+    mesh.lodSelectionCurve = Mesh.LodSelectionCurve.new(1.0f32, 8.0f32)
+    mesh.SetLods(ranges.view_of(), 0)
+    mesh
+}
+
+// `count` triangles with no shared vertex. Level 1 has one less, so that each count gives a level of another shape.
+fn strip(mesh: Mesh, count: i32, levels: bool = true) {
+    let points: Vec<Vector3> = []
+    let triangles: Vec<i32> = []
+    for t in 0..count {
+        let x = t.to_f32() * 0.01f32
+        points.push(Vector3.new(x, 0, 0))
+        points.push(Vector3.new(x, 1, 0))
+        points.push(Vector3.new(x + 0.01f32, 0, 0))
+    }
+    for i in 0..count * 3 { triangles.push(i) }
+    for i in 0..(count - 1) * 3 { triangles.push(i) }
+    mesh.Clear()
+    mesh.vertices = points.view_of()
+    if !levels {
+        for _ in 0..3 { let _ = triangles.pop() ?? 0i32 }
+        mesh.lodCount = 1
+        mesh.triangles = triangles.view_of()
+        return
+    }
+    mesh.triangles = triangles.view_of()
+    mesh.lodCount = 2
+    let ranges: Vec<MeshLodRange> = []
+    ranges.push(MeshLodRange.new(0u32, (count * 3).to_u32()))
+    ranges.push(MeshLodRange.new((count * 3).to_u32(), ((count - 1) * 3).to_u32()))
+    mesh.SetLods(ranges.view_of(), 0)
+}
+
+// The same mesh with another radius: the vertex count stays.
+fn scale(mesh: Mesh, by: f32) {
+    let points: Vec<Vector3> = []
+    for p in mesh.vertices { points.push(Vector3.new(p.x * by, p.y * by, p.z * by)) }
+    mesh.vertices = points.view_of()
+}
+
+fn show(mesh: Mesh, level: i16) -> GameObject {
+    let item = GameObject.new("item")
+    item.AddComponent<MeshFilter>().sharedMesh = mesh
+    let renderer = item.AddComponent<MeshRenderer>()
+    renderer.sharedMaterial = Material.new(Shader.Find("Unlit/Color"))
+    renderer.forceMeshLod = level
+    item.transform.position = Vector3.new(0, 0, 6)
+    item
+}
+
+fn unlit(color: Color) -> Material {
+    let m = Material.new(Shader.Find("Unlit/Color"))
+    m.color = color
+    m
+}
+
+// A square of two triangles: `parts` 2 puts one triangle in each submesh, 1 puts both in submesh 0.
+fn square(parts: i32) -> Mesh {
+    let points: Vec<Vector3> = [Vector3.new(-1.2f32, -1.2f32, 0), Vector3.new(1.2f32, -1.2f32, 0), Vector3.new(1.2f32, 1.2f32, 0), Vector3.new(-1.2f32, 1.2f32, 0)]
+    let mesh = Mesh.new()
+    mesh.vertices = points.view_of()
+    if parts == 2 {
+        mesh.subMeshCount = 2
+        mesh.SetTriangles([0i32, 2, 1], 0)
+        mesh.SetTriangles([0i32, 3, 2], 1)
+    } else {
+        mesh.SetTriangles([0i32, 2, 1, 0i32, 3, 2], 0)
+    }
+    mesh
+}
+
+fn showTwo(mesh: Mesh, first: Material, second: Material) -> GameObject {
+    let item = GameObject.new("item")
+    item.AddComponent<MeshFilter>().sharedMesh = mesh
+    let renderer = item.AddComponent<MeshRenderer>()
+    renderer.sharedMaterials = [first, second]
+    item.transform.position = Vector3.new(0, 0, 6)
+    item
+}
+
+// The bytes of all geometries and attributes that live, as ThreeBlood counts them.
+fn bytes() { Debug.Log("kept bytes: ${three.geometryLiveBytes()}") }
+
+// A ThreeBlood geometry of two triangles whose draw range is the first one, (0, 3).
+fn rangeGeometry() -> three.BufferGeometry {
+    let g = three.BufferGeometry.new()
+    let points: Vec<f32> = [-1.0f32, -1.0f32, 0.0f32, 1.0f32, -1.0f32, 0.0f32, 1.0f32, 1.0f32, 0.0f32, -1.0f32, 1.0f32, 0.0f32]
+    let normals: Vec<f32> = [0.0f32, 0.0f32, 1.0f32, 0.0f32, 0.0f32, 1.0f32, 0.0f32, 0.0f32, 1.0f32, 0.0f32, 0.0f32, 1.0f32]
+    let index: Vec<u32> = [0u32, 1u32, 2u32, 0u32, 2u32, 3u32]
+    let _ = g.setAttribute("position", three.Float32BufferAttribute.new(points, 3.0))
+    let _ = g.setAttribute("normal", three.Float32BufferAttribute.new(normals, 3.0))
+    let _ = g.setIndex(three.BufferAttribute.new(index, 1.0))
+    let _ = g.setDrawRange(0.0, 3.0)
+    g
+}
+
+// Scale every position of a geometry by `by`, in place.
+fn scaleGeometry(g: three.BufferGeometry, by: f64) {
+    if g.getAttribute("position") is .Some(a) {
+        for i: u64 in 0..a.count().to_u64() {
+            let at = i.to_f64()
+            let _ = a.setXYZ(at, a.getX(at) * by, a.getY(at) * by, a.getZ(at) * by)
+        }
+        let _ = a.setNeedsUpdate(true)
+    }
+}
+
+fn read(name: str, a: three.BufferAttribute) {
+    Debug.Log("kept ${name}: ${a.count()} vertices, x ${a.getX(3.0)}")
+}
+
+// The first geometry under `scene`, and its position attribute.
+fn walk(mut s: State, scene: three.Object3D) {
+    let found: Vec<three.BufferGeometry> = []
+    scene.traverse { n => if n.isMesh() && found.len() == 0 { found.push(n.geometry()) } }
+    s.geometry = .Some(found[0])
+    if found[0].getAttribute("position") is .Some(a) {
+        s.position = .Some(a)
+        read("kept", a)
+    }
+}
+
+fn readIndex(name: str, a: three.BufferAttribute) {
+    Debug.Log("kept ${name}: ${a.count()} indices, x ${a.getX(3.0)}")
+}
+
+// The position attribute that the kept geometry has now.
+fn fresh(s: State) {
+    if s.geometry is .Some(g) {
+        if g.getAttribute("position") is .Some(a) { read("fresh", a) }
+        else { Debug.Log("kept fresh: no position") }
+    }
+}
+
+// A mesh of the game that draws the kept geometry, alone in the picture.
+fn share(s: State, scene: three.Object3D) {
+    if s.geometry is .Some(g) {
+        let item = three.Mesh.new(g, .Some(three.MeshBasicMaterial.new()))
+        let _ = item.position().set(0.0, 0.0, -6.0)
+        let _ = scene.add(item)
+        s.item.SetActive(false)
+    }
+}
+
+// A node of the game that the engine attaches, and from it the scene: a way to the scene without ThreeBlood.
+fn attached() -> three.Object3D {
+    let node = three.Object3D.new()
+    UnityEngine.renderAttach(node)
+    node.parent() ?? node
+}
+
+fn uv(mesh: Mesh) {
+    let uvs: Vec<Vector2> = []
+    for _ in 0..mesh.vertexCount { uvs.push(Vector2.new(0, 0)) }
+    mesh.uv = uvs.view_of()
+}
+
+// Level 1 of a strip of 30 triangles takes the first `count` of them. Only the ranges change.
+fn level(mesh: Mesh, count: i32) {
+    let ranges: Vec<MeshLodRange> = []
+    ranges.push(MeshLodRange.new(0u32, 90u32))
+    ranges.push(MeshLodRange.new(90u32, (count * 3).to_u32()))
+    mesh.SetLods(ranges.view_of(), 0)
+}
+
+// Level 1 of the ball takes the first half of its triangles: the upper half of the sphere.
+fn half(mesh: Mesh) {
+    let ranges: Vec<MeshLodRange> = []
+    ranges.push(MeshLodRange.new(0u32, 6144u32))
+    ranges.push(MeshLodRange.new(6144u32, 1536u32))
+    mesh.SetLods(ranges.view_of(), 0)
+}
+
+// Where the objects of rows 14 to 16 stand. Row 15 has two copies that Unity instancing draws in one call.
+fn copies(mut s: State) {
+    if s.row == 16 { s.item.transform.position = Vector3.new(-1.0f32, 0.8f32, 6) }
+    if s.row == 15 {
+        let material = s.item.GetComponent<MeshRenderer>().sharedMaterial
+        material.enableInstancing = true
+        s.other = show(s.mesh, 1i16)
+        s.other.GetComponent<MeshRenderer>().sharedMaterial = material
+        s.item.transform.position = Vector3.new(-1.5f32, 0, 6)
+        s.other.transform.position = Vector3.new(1.5f32, 0, 6)
+    }
+}
+
+// Row 16 has a wall that takes the shadow of the ball.
+fn stage(mut s: State) {
+    copies(mut s)
+    if s.row == 16 {
+        let sun = GameObject.new("sun").AddComponent<Light>()
+        sun.type = LightType.Directional
+        sun.shadows = LightShadows.Hard
+        sun.transform.rotation = Quaternion.Euler(45, 35, 0)
+        let wall = GameObject.CreatePrimitive(PrimitiveType.Cube)
+        wall.transform.position = Vector3.new(0, 0, 9)
+        wall.transform.localScale = Vector3.new(20, 20, 0.5f32)
+    }
+}
+
+// A new mesh with levels, on one object, which goes two frames later. Nothing destroys the mesh: Unity keeps it too.
+fn once(mut s: State, levels: bool) {
+    if s.frame % 4 == 2 {
+        s.mesh = ball(levels)
+        s.item = show(s.mesh, if levels { 1i16 } else { 0i16 })
+    } else if s.frame % 4 == 0 {
+        Object.Destroy(s.item)
+        s.edits += 1
+    }
+}
+
+fn Driver.Update(mut this: Driver) {
+    state().edit { s =>
+        if s.row < 0 {
+            for k in 0..24i32 { if Input.GetKeyDown(KeyCode.A + k) { s.row = k } }
+            if s.row < 0 { return }
+            if s.row == 6 || s.row == 8 || s.row == 10 {
+                strip(s.mesh, if s.row == 10 { 30 } else { 10 })
+                if s.row == 10 { level(s.mesh, 10) }
+                s.item = show(s.mesh, 1i16)
+            } else if s.row == 17 || s.row == 18 {
+                let g = rangeGeometry()
+                s.geometry = .Some(g)
+                s.mesh = Mesh.fromGeometry(g)
+                s.item = show(s.mesh, 0i16)
+            } else if s.row == 19 || s.row == 20 || s.row == 21 {
+                s.item = Object.Instantiate(Resources.Load<GameObject>("models/bumpy"), Vector3.new(0, 0, 40), Quaternion.identity())
+                let mesh = s.item.GetComponentInChildren<MeshFilter>(true).sharedMesh
+                s.mesh = mesh
+                if s.row == 19 {
+                    let g = mesh.geometry()
+                    s.geometry = .Some(g)
+                    let _ = g.setDrawRange(0.0, 3.0)
+                }
+            } else if s.row == 22 {
+                s.item = Object.Instantiate(Resources.Load<GameObject>("models/bumpy"), Vector3.new(0, 0, 40), Quaternion.identity())
+                let sun = GameObject.new("sun").AddComponent<Light>()
+                sun.type = LightType.Directional
+                sun.shadows = LightShadows.Hard
+                sun.transform.rotation = Quaternion.Euler(45, 35, 0)
+                let wall = GameObject.CreatePrimitive(PrimitiveType.Cube)
+                wall.transform.position = Vector3.new(0, 0, 42)
+                wall.transform.localScale = Vector3.new(20, 20, 0.5f32)
+                s.wall = wall
+            } else if s.row == 23 {
+                s.material = unlit(Color.red)
+                s.material2 = unlit(Color.green)
+            } else if s.row != 9 && s.row != 13 {
+                let levels = s.row < 3 || s.row > 6
+                s.mesh = ball(levels)
+                s.item = show(s.mesh, if levels { 1i16 } else { 0i16 })
+                if s.row >= 14 && s.row <= 16 { stage(mut s) }
+            }
+        }
+        s.frame += 1
+        // 200 edits, each with another vertex count than the one before. The first 100 have no levels: an edit of a
+        // mesh keeps some bytes by itself, and the levels must add none.
+        if s.row == 6 {
+            if s.frame < 6 { return }
+            if s.frame % 2 == 0 && s.edits < 200 {
+                s.edits += 1
+                strip(s.mesh, 10 + s.edits % 7, s.edits > 100)
+            } else if s.frame % 2 == 1 && (s.edits == 9 || s.edits == 93 || s.edits == 107 || s.edits == 191) {
+                // Each has the same vertex count.
+                bytes()
+            } else if s.frame % 2 == 1 && s.edits == 200 {
+                s.edits = 201
+                Debug.Log("kept done")
+            }
+            return
+        }
+        // 40 edits of the same shape with another radius: the level is written in place.
+        if s.row == 7 || s.row == 12 {
+            let scene = if s.row == 12 { attached() } else { three.Object3D.new() }
+            if s.frame == 5 { walk(mut s, if s.row == 12 { scene } else { ThreeBlood.scene() }) }
+            // The radius alternates between 0.5 and 0.8 of the first one, and ends at 0.8.
+            if s.frame >= 8 && s.edits < 40 {
+                s.edits += 1
+                scale(s.mesh, if s.edits == 1 { 0.5f32 } else if s.edits % 2 == 0 { 1.6f32 } else { 0.625f32 })
+            }
+            if s.frame == 52 {
+                if s.position is .Some(a) { read("after", a) }
+                fresh(s)
+                share(s, if s.row == 12 { scene } else { ThreeBlood.scene() })
+            }
+            if s.frame == 58 { Debug.Log("kept done") }
+            return
+        }
+        // 300 times Clear() and a refill, with vertex counts that go up and down, and uv in each second one. The first
+        // 100 have no levels.
+        if s.row == 8 {
+            if s.frame == 5 { walk(mut s, ThreeBlood.scene()) }
+            if s.frame >= 8 && s.frame % 2 == 0 && s.edits < 300 {
+                s.edits += 1
+                strip(s.mesh, 10 + s.edits % 25, s.edits > 100)
+                if s.edits % 2 == 0 { uv(s.mesh) }
+            } else if s.frame % 2 == 1 && (s.edits == 25 || s.edits == 75 || s.edits == 225 || s.edits == 275) {
+                // Each has the same vertex count, and 50 edits hold each count two times.
+                bytes()
+            } else if s.frame % 2 == 1 && s.edits == 300 {
+                s.edits = 301
+                if s.position is .Some(a) { read("after", a) }
+                fresh(s)
+                Debug.Log("kept done")
+            }
+            return
+        }
+        // 200 times the last object of an imported mesh goes, and a new one comes.
+        if s.row == 9 {
+            if s.frame % 4 == 2 && s.edits < 200 {
+                s.item = Object.Instantiate(Resources.Load<GameObject>("models/bumpy"), Vector3.new(0, 0, 40), Quaternion.identity())
+            }
+            if s.frame % 4 == 0 && s.edits < 200 {
+                if s.edits == 20 || s.edits == 199 { bytes() }
+                Object.Destroy(s.item)
+                s.edits += 1
+                if s.edits == 200 { Debug.Log("kept done") }
+            }
+            return
+        }
+        // Only the ranges of SetLods change: fewer triangles, more triangles, and 200 changes.
+        if s.row == 10 {
+            if s.frame == 5 {
+                walk(mut s, ThreeBlood.scene())
+                if s.geometry is .Some(g) {
+                    if g.getIndex() is .Some(i) {
+                        s.indices = .Some(i)
+                        readIndex("index", i)
+                    }
+                }
+            }
+            if s.frame == 8 { level(s.mesh, 5) }
+            if s.frame == 12 {
+                if s.position is .Some(a) { read("fewer", a) }
+                level(s.mesh, 20)
+            }
+            if s.frame == 16 {
+                if s.position is .Some(a) { read("more", a) }
+                fresh(s)
+            }
+            if s.frame > 18 && s.frame % 2 == 0 && s.edits < 200 {
+                s.edits += 1
+                level(s.mesh, 1 + s.edits % 29)
+            } else if s.frame > 18 && s.frame % 2 == 1 && (s.edits == 50 || s.edits == 195) {
+                // Both have the same level.
+                bytes()
+            } else if s.edits == 200 && s.frame % 2 == 1 {
+                s.edits = 201
+                if s.position is .Some(a) { read("changes", a) }
+                if s.indices is .Some(i) { readIndex("index after", i) }
+                Debug.Log("kept done")
+            }
+            return
+        }
+        // 200 writes of the same vertices.
+        if s.row == 11 {
+            if s.frame > 5 && s.frame % 2 == 0 && s.edits < 200 {
+                s.edits += 1
+                s.mesh.vertices = s.mesh.vertices
+            } else if s.frame % 2 == 1 && (s.edits == 20 || s.edits == 199) {
+                bytes()
+            } else if s.edits == 200 && s.frame % 2 == 1 {
+                s.edits = 201
+                Debug.Log("kept done")
+            }
+            return
+        }
+        // 200 meshes, each used one time: the first 100 without levels.
+        if s.row == 13 {
+            if s.frame % 4 == 1 && (s.edits == 10 || s.edits == 90 || s.edits == 110 || s.edits == 190) { bytes() }
+            if s.edits < 200 { once(mut s, s.edits >= 100) }
+            else {
+                s.edits = 201
+                Debug.Log("kept done")
+            }
+            return
+        }
+        // Row 17: the draw range of the game stays after a call of GetIndexBuffer. Row 18: the range comes back
+        // after SetLods and lodCount = 1. Row 19: a loaded model with levels of the engine and a draw range of the
+        // game draws that range alone.
+        if s.row == 17 {
+            if s.frame == 4 { let _ = s.mesh.GetIndexBuffer() }
+            if s.frame == 10 { Debug.Log("kept done") }
+            return
+        }
+        if s.row == 18 {
+            if s.frame == 4 {
+                s.mesh.lodCount = 2
+                let ranges: Vec<MeshLodRange> = [MeshLodRange.new(0u32, 6u32), MeshLodRange.new(0u32, 3u32)]
+                s.mesh.SetLods(ranges.view_of(), 0)
+            }
+            if s.frame == 6 {
+                s.mesh.lodCount = 1
+                if s.geometry is .Some(g) {
+                    let r = g.drawRange()
+                    Debug.Log("kept range: ${r.start == 0.0 && r.count == 3.0}")
+                }
+            }
+            if s.frame == 10 { Debug.Log("kept done") }
+            return
+        }
+        if s.row == 19 {
+            if s.frame == 16 { Debug.Log("kept done") }
+            return
+        }
+        if s.row == 20 {
+            if s.frame == 8 { Debug.Log("kept phase level") }
+            if s.frame == 12 {
+                let g = s.mesh.geometry()
+                s.geometry = .Some(g)
+                let _ = g.setDrawRange(0.0, 3.0)
+            }
+            if s.frame == 16 { Debug.Log("kept phase limited") }
+            if s.frame == 20 {
+                if s.geometry is .Some(g) { let _ = g.setDrawRange(0.0, std.f64.INFINITY) }
+            }
+            if s.frame == 24 { Debug.Log("kept phase back") }
+            if s.frame == 28 { Debug.Log("kept done") }
+            return
+        }
+        if s.row == 21 {
+            if s.frame == 8 { Debug.Log("kept phase level") }
+            if s.frame == 12 {
+                let g = s.mesh.geometry()
+                s.geometry = .Some(g)
+                scaleGeometry(g, 2.0)
+            }
+            if s.frame == 20 {
+                Debug.Log("kept phase late")
+                Debug.Log("kept shot late")
+            }
+            if s.frame == 24 { s.item.SetActive(false) }
+            if s.frame == 26 {
+                s.other = Object.Instantiate(Resources.Load<GameObject>("models/bumpy2"), Vector3.new(0, 0, 40), Quaternion.identity())
+                let mesh = s.other.GetComponentInChildren<MeshFilter>(true).sharedMesh
+                let g = mesh.geometry()
+                scaleGeometry(g, 2.0)
+            }
+            if s.frame == 34 {
+                Debug.Log("kept phase early")
+                Debug.Log("kept shot early")
+            }
+            if s.frame == 38 { Debug.Log("kept done") }
+            return
+        }
+        // A far model that shows a level keeps its shadow when the material changes, and a near object keeps its
+        // shadow when sharedMesh changes.
+        if s.row == 22 {
+            if s.frame == 8 {
+                let m = Material.new(Shader.Find("Standard"))
+                s.material = m
+                s.item.GetComponentInChildren<MeshRenderer>(true).sharedMaterial = m
+            }
+            if s.frame == 12 { Debug.Log("kept shot swapped") }
+            if s.frame == 16 { s.item.SetActive(false) }
+            if s.frame == 18 {
+                s.other = Object.Instantiate(Resources.Load<GameObject>("models/bumpy"), Vector3.new(0, 0, 40), Quaternion.identity())
+                s.other.GetComponentInChildren<MeshRenderer>(true).sharedMaterial = s.material
+            }
+            if s.frame == 28 { Debug.Log("kept shot fresh") }
+            if s.frame == 32 {
+                s.other.SetActive(false)
+                s.wall.transform.position = Vector3.new(0, 0, 9)
+            }
+            if s.frame == 34 {
+                s.mesh = ball(true)
+                s.item = show(s.mesh, 0i16)
+                s.item.transform.position = Vector3.new(-1.0f32, 0.8f32, 6)
+            }
+            if s.frame == 42 { Debug.Log("kept shot near") }
+            if s.frame == 46 {
+                let next = ball(true)
+                s.item.GetComponent<MeshFilter>().sharedMesh = next
+            }
+            if s.frame == 52 { Debug.Log("kept shot shared") }
+            if s.frame == 56 { Debug.Log("kept done") }
+            return
+        }
+        // Row 23: the material list of the node follows the submeshes of the new mesh, both ways.
+        if s.row == 23 {
+            if s.frame == 4 {
+                s.mesh = square(2)
+                s.item = showTwo(s.mesh, s.material, s.material2)
+            }
+            if s.frame == 10 { s.item.GetComponent<MeshFilter>().sharedMesh = square(1) }
+            if s.frame == 16 { Debug.Log("kept shot one") }
+            if s.frame == 20 {
+                s.item.SetActive(false)
+                s.other = showTwo(square(1), s.material, s.material2)
+            }
+            if s.frame == 28 { Debug.Log("kept shot oneFresh") }
+            if s.frame == 32 {
+                s.other.SetActive(false)
+                s.mesh = square(1)
+                s.item = showTwo(s.mesh, s.material, s.material2)
+            }
+            if s.frame == 38 { s.item.GetComponent<MeshFilter>().sharedMesh = square(2) }
+            if s.frame == 44 { Debug.Log("kept shot two") }
+            if s.frame == 48 {
+                s.item.SetActive(false)
+                s.other = showTwo(square(2), s.material, s.material2)
+            }
+            if s.frame == 56 { Debug.Log("kept shot twoFresh") }
+            if s.frame == 60 { s.other.SetActive(false) }
+            if s.frame == 66 { Debug.Log("kept shot blank") }
+            if s.frame == 70 { Debug.Log("kept done") }
+            return
+        }
+        // A level that is written with fewer triangles than it has room for draws its real count: the picture is the
+        // same as that of a new mesh with the same ranges. Row 15 draws two instanced copies, row 16 a shadow.
+        if s.row >= 14 && s.row <= 16 {
+            if s.frame == 10 { Debug.Log("kept shot full") }
+            if s.frame == 12 { half(s.mesh) }
+            if s.frame == 20 { Debug.Log("kept shot shrunk") }
+            // New objects with the new mesh, two frames after the old ones go: a change of sharedMesh on an object
+            // loses its shadow, also without levels.
+            if s.frame == 22 {
+                Object.Destroy(s.item)
+                if s.row == 15 { Object.Destroy(s.other) }
+            }
+            if s.frame == 24 {
+                let fresh = ball(true)
+                half(fresh)
+                s.mesh = fresh
+                s.item = show(fresh, 1i16)
+                copies(mut s)
+            }
+            if s.frame == 34 { Debug.Log("kept shot fresh") }
+            if s.frame == 36 { Debug.Log("kept done") }
+            return
+        }
+        if s.frame == 5 { walk(mut s, ThreeBlood.scene()) }
+        if s.frame == 8 {
+            if s.row == 0 { s.item.GetComponent<MeshRenderer>().forceMeshLod = 0i16 }
+            if s.row == 1 || s.row == 4 { s.mesh.vertices = s.mesh.vertices }
+            if s.row == 2 || s.row == 3 { s.mesh.Clear() }
+            if s.row == 5 {
+                let points: Vec<Vector3> = [Vector3.new(0, 0, 0), Vector3.new(0, 1, 0), Vector3.new(1, 0, 0)]
+                let three: Vec<i32> = [0, 1, 2]
+                s.mesh.Clear()
+                s.mesh.vertices = points.view_of()
+                s.mesh.triangles = three.view_of()
+            }
+        }
+        if s.frame == 12 {
+            if s.geometry is .Some(g) {
+                if g.getAttribute("position") is .Some(a) { read("geometry", a) }
+                else { Debug.Log("kept geometry: no position") }
+            }
+        }
+        if s.frame == 13 {
+            if s.position is .Some(a) { read("after", a) }
+        }
+        if s.frame == 16 { Debug.Log("kept done") }
+    }
+}
+
+pub fn RuntimeInitializeOnLoadMethod() {
+    let camera = GameObject.new("Camera").AddComponent<Camera>()
+    camera.fieldOfView = 60
+    camera.clearFlags = CameraClearFlags.SolidColor
+    let at = std.web.cells<u64>(1)
+    std.web.store<u64>(at, std.web.Ref.new(State { row: -1, mesh: Mesh.new() }).id())
+    UnityEngine.setStateRoot(29, at)
+    let _ = GameObject.new("Driver").AddComponent<Driver>()
+}

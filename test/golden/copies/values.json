@@ -1,0 +1,15 @@
+{
+"enabled":[false,false],
+"block":[true,false,"0,0,0","0,0,0"],
+"shared":[true,true,false],
+"instance":[false,true,true],
+"color":["255,0,0","0,255,0"],
+"again":[true,true],
+"surface":[true,false,true],
+"camera":[0,0],
+"cameraAfter":[7,1],
+"text":"original",
+"textAfter":["original","copy"],
+"copyFrom":[2,1],
+"rendererDestroyed":["255,255,255","0,0,0"]
+}

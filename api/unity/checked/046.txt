@@ -1,0 +1,17 @@
+# PRD-046: dynamic resolution. test/dynamicResolution/unity/DynamicResolution.cs recorded the Unity values of
+# test/golden/dynamicResolution/values.json in a Vulkan player; test/dynamicResolution.mjs compares the app with them.
+test/dynamicResolution.mjs: ScalableBufferManager.ResizeBuffers ScalableBufferManager.widthScaleFactor ScalableBufferManager.heightScaleFactor
+test/dynamicResolution.mjs: AdaptivePerformance.AdaptiveResolution.new AdaptivePerformance.ScalerTarget.values AdaptivePerformance.ScalerVisualImpact.values
+test/dynamicResolution.mjs: AdaptivePerformance.AdaptivePerformanceScaler.Name AdaptivePerformance.AdaptivePerformanceScaler.Enabled AdaptivePerformance.AdaptivePerformanceScaler.Scale AdaptivePerformance.AdaptivePerformanceScaler.VisualImpact AdaptivePerformance.AdaptivePerformanceScaler.Target AdaptivePerformance.AdaptivePerformanceScaler.MaxLevel AdaptivePerformance.AdaptivePerformanceScaler.MinBound AdaptivePerformance.AdaptivePerformanceScaler.MaxBound AdaptivePerformance.AdaptivePerformanceScaler.CurrentLevel AdaptivePerformance.AdaptivePerformanceScaler.OverrideLevel AdaptivePerformance.AdaptivePerformanceScaler.IsMaxLevel AdaptivePerformance.AdaptivePerformanceScaler.NotLeveled
+
+differs ScalableBufferManager.ResizeBuffers: a camera whose depth a later camera keeps (CameraClearFlags.Nothing) without its target draws at the full size: the later one has not the flag, or another rectangle
+differs AdaptivePerformance.AdaptivePerformanceScaler.Enabled: the engine has no provider. An enabled scaler sets the scale at once, and takes the limits of a new Unity project (0.5, 1, 9 levels) when it has none
+differs AdaptivePerformance.AdaptivePerformanceScaler.Scale: the engine writes the scale that it uses while the scaler is enabled
+
+skip AdaptivePerformance.AdaptivePerformanceScaler.ApplyBatteryModeSetting: battery is a Non-Goal of PRD-045
+skip AdaptivePerformance.AdaptivePerformanceScaler.BatteryModeSetting: battery is a Non-Goal of PRD-045
+skip AdaptivePerformance.AdaptivePerformanceScaler.ApplyDefaultSetting: settings of the provider subsystem are out of scope; set the properties of the scaler
+skip AdaptivePerformance.AdaptivePerformanceScaler.DefaultSetting: settings of the provider subsystem are out of scope; set the properties of the scaler
+skip AdaptivePerformance.AdaptivePerformanceScaler.CalculateCost: the order between several scalers is out of scope (PRD-046 Non-Goals)
+skip AdaptivePerformance.AdaptivePerformanceScaler.CpuImpact: the order between several scalers is out of scope (PRD-046 Non-Goals)
+skip AdaptivePerformance.AdaptivePerformanceScaler.GpuImpact: the order between several scalers is out of scope (PRD-046 Non-Goals)

@@ -26,6 +26,8 @@ for (const type of ['NavMeshAgent', 'NavMeshObstacle'])
   console.log(`UnityEngine.AI.${type} UnityEngine.Behaviour ${next++}`)
 // PRD-016: the sorting group of a canvas or of sprites.
 console.log(`UnityEngine.Rendering.SortingGroup UnityEngine.Behaviour ${next++}`)
+// PRD-046: the members of a scaler are on its base class.
+console.log('UnityEngine.AdaptivePerformance.AdaptiveResolution UnityEngine.AdaptivePerformance.AdaptivePerformanceScaler 0')
 // PRD-037: UI Toolkit. An element is not a component. Unity has more classes between these.
 console.log(`UnityEngine.UIElements.UIDocument UnityEngine.MonoBehaviour ${next++}`)
 console.log('UnityEngine.UIElements.VisualTreeAsset UnityEngine.ScriptableObject 0')

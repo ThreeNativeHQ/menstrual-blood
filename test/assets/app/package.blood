@@ -4,5 +4,5 @@ Package {
     entry: "assetcase.root"
     deps: [Dep { name: "UnityEngine", caps: [] }]
     caps: []
-    ffi: Ffi { symbols: ["json","prefs","text","cells","saved","load","preload","give","resources","audio","prefab","drawn","gem","compressed","loaderError"] }
+    ffi: Ffi { symbols: ["json","prefs","text","cells","saved","load","preload","give","resources","audio","prefab","drawn","gem","compressed","loaderError","copies","flag","disabled","materials","probe","others","spawn","held","life"] }
 }

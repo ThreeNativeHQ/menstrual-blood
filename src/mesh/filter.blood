@@ -7,9 +7,16 @@ namespace UnityEngine
 
 fn MeshFilter.data(f: MeshFilter) -> MeshFilterData { std.web.load<MeshFilterData>(componentData(Component { id: f.id })) }
 fn MeshFilter.store(f: MeshFilter, data: MeshFilterData) {
-    if data.mesh.id!=0 && data.mesh.lodCount()>1 { renderTrackFilter(f) }
+    if meshHasLevels(data.mesh) { renderTrackFilter(f) }
     std.web.store<MeshFilterData>(componentData(Component { id: f.id }), data)
-    meshShow(Component { id: f.id }.gameObject())
+    renderLevelsChanged()
+    let g = Component { id: f.id }.gameObject()
+    meshShow(g)
+    let renderer = g.GetComponent(72)
+    if renderer.id != 0 {
+        let b = Renderer { id: renderer.id }.binding()
+        if b.slots != 0 && b.shared.id != 0 { Renderer { id: renderer.id }.apply(b) }
+    }
 }
 
 pub fn MeshFilter.sharedMesh(f: MeshFilter) -> Mesh {
@@ -34,7 +41,8 @@ pub fn MeshFilter.mesh(f: MeshFilter) -> Mesh {
 }
 pub fn MeshFilter.setMesh(f: MeshFilter, value: Mesh) { f.setSharedMesh(value) }
 
-// Draws the mesh of the MeshFilter with the material of the MeshRenderer. The node takes a new geometry by replacement.
+// Draws the mesh of the MeshFilter with the material of the MeshRenderer. A Mesh node keeps its place and takes the
+// new geometry; only an object without a Mesh node gets a new node.
 fn meshShow(g: GameObject) {
     let renderer = g.GetComponent(72)
     if renderer.id == 0 { return }
@@ -45,10 +53,17 @@ fn meshShow(g: GameObject) {
     let geometry = if mesh.id == 0 { emptyGeometry() } else { mesh.geometry }
     let node = binding.shared.row().node
     let order = renderOrder(binding.shared, binding.sorting)
+    let old = world().edit { w => w.poses[poseIndex(w, g.id)].mesh }
+    if old is .Some(shown) && shown.isMesh() {
+        // The node of a renderer that was destroyed comes back.
+        world().edit { w =>
+            let row = poseIndex(w, g.id)
+            if shown.parent() is .None && w.poses[row].instance is .None { attachMesh(mut w, g.id, shown) }
+        }
+        renderLevelGeometry(g.id, geometry)
+        return
+    }
     world().edit { w =>
-        let row = poseIndex(w, g.id)
-        let old = w.poses[row].mesh
-        if old is .Some(shown) { if shown.geometry().id == geometry.id { return } }
         let drawn = three.Mesh.new(geometry, .Some(node))
         if old is .Some(shown) {
             // What the game added to the old node goes to the new one.
@@ -60,6 +75,14 @@ fn meshShow(g: GameObject) {
         drawn.setMatrixWorldAutoUpdate(false)
         attachMesh(mut w, g.id, drawn)
     }
+}
+fn meshHide(mut w: World, id: u64) {
+    let tid = w.slots[idx(id)].parts[0]
+    leaveGroup(mut w, tid)
+    let row = poseIndex(w, id)
+    if w.poses[row].instance is .Some(entry) { entry.batch.deleteInstance(entry.index); w.poses[row].instance = .None }
+    if w.poses[row].mesh is .Some(mesh) { let _ = mesh.removeFromParent() }
+    w.poses[row].gone = true
 }
 fn emptyGeometry() -> three.BufferGeometry {
     let g = three.BufferGeometry.new()

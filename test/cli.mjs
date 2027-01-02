@@ -1,12 +1,12 @@
-// node test/cli.mjs [api|scaffold|starter|errors|check|check-time|run|stats|single|test|mcp|package|clean|export|game]   The command-line tool and the download.
+// node test/cli.mjs [api|scaffold|starter|errors|check|check-time|run|stats|single|test|mcp|package|package-budget|clean|export|game]   The command-line tool and the download.
 // Without a part it runs only api, scaffold, errors, check and run; stats needs a browser and the player, starter a web build and the player, single makes three web builds, check-time needs a quiet PC, mcp needs the network, and package, clean, export and game need Docker and minutes.
 import assert from 'node:assert/strict'
 import {execFileSync, spawn, spawnSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
 import {createServer} from 'node:http'
-import {chmodSync, closeSync, copyFileSync, cpSync, createReadStream, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync} from 'node:fs'
+import {chmodSync, closeSync, copyFileSync, cpSync, createReadStream, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync, writeSync} from 'node:fs'
 import {homedir, loadavg, tmpdir} from 'node:os'
-import {join, resolve} from 'node:path'
+import {dirname, join, resolve} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {chromium} from 'playwright'
 import {decodePng} from '../.tools/threeblood/test/png.mjs'
@@ -80,6 +80,18 @@ const pkgVersion = process.env.PACKAGE_VERSION ?? '0.0.1-test'
 const mac = process.platform === 'darwin'
 const pkgArchive = join(root, '.package', `unityengine-${pkgVersion}-${mac ? 'macos-arm64' : 'linux-x64'}.tar.xz`)
 const pkgInstaller = join(root, '.package/install.sh')
+const packNames = ['compiler', 'web', 'linux', 'windows', 'android']
+const packFile = name => join(root, '.package', `unityengine-${pkgVersion}-linux-x64-${name}.tar.xz`)
+const packName = name => `unityengine-${pkgVersion}-linux-x64-${name}.tar.xz`
+const sha256File = file => createHash('sha256').update(readFileSync(file)).digest('hex')
+function readBudgets() {
+  const budgets = {}
+  for (const match of readFileSync(join(root, 'tools/package-budget'), 'utf8').matchAll(/^(start|compiler|web|linux|windows|android|mac)=(\d+)$/gm))
+    budgets[match[1]] = Number(match[2])
+  for (const name of ['start', ...packNames, 'mac'])
+    assert.ok(Number.isInteger(budgets[name]) && budgets[name] > 0, 'tools/package-budget has no plain byte budget for ' + name)
+  return budgets
+}
 
 function scratchDir(prefix) {
   mkdirSync(join(root, '.package'), {recursive: true})
@@ -130,10 +142,12 @@ function unpackArchive(pkg) {
 
 function startServer(entries) {
   let count = 0
+  const requested = []
   return new Promise(done => {
     const server = createServer((req, res) => {
       count++
       const pathname = decodeURIComponent(req.url.split('?')[0])
+      requested.push(pathname)
       const entry = entries[pathname]
       if (!entry) {
         res.writeHead(404)
@@ -163,7 +177,7 @@ function startServer(entries) {
         res.end(entry.data)
       }
     })
-    server.listen(0, '127.0.0.1', () => done({server, url: `http://127.0.0.1:${server.address().port}`, requested: () => count}))
+    server.listen(0, '127.0.0.1', () => done({server, url: `http://127.0.0.1:${server.address().port}`, requested: () => count, paths: () => requested.slice()}))
   })
 }
 
@@ -294,7 +308,13 @@ function api() {
     const groupLines = groups.trimEnd().split('\n')
     const ownAt = groupLines.indexOf('Own features')
     assert.ok(ownAt >= 0, 'api lists Own features:\n' + groups)
-    assert.deepEqual(groupLines.slice(ownAt), ['Own features', '  None yet.'], 'Own features has only the empty note')
+    const own = groupLines.slice(ownAt + 1).map(line => line.trim().split(': ')[0])
+    assert.deepEqual(own, ['NetworkDriver.Connect(url, payload)', 'NetworkDriver.GetTransport', 'NetworkSettings.WithApplicationProtocol', 'NetworkSettings.WithServerCertificateHash'], 'the list of Own features')
+    for (const word of ['websocket', 'webtransport', 'udp', 'multiplayer', 'server']) {
+        const found = ok(['api', word], {cwd: game})
+        for (const name of [...own.slice(1), 'NetworkDriver.Connect(d: NetworkDriver, url: str, payload: str = "")'])
+            assert.ok(found.includes(name), `api ${word} finds ${name}:\n${found}`)
+    }
     assert.ok(groups.includes('api raycast') && groups.includes('api bloom'), 'api shows example searches')
     const guides = [...groups.matchAll(/^\s+(?:language|threeblood|sculpt|ui): (.+)$/gm)].map(match => match[1].trim())
     assert.equal(guides.length, 4, 'api prints the paths of the four guides:\n' + groups)
@@ -1250,9 +1270,11 @@ exec "${process.execPath}" "$@"
 }
 
 function packagePart() {
+  const budgets = readBudgets()
   const pkg = mac ? {archive: pkgArchive, version: pkgVersion} : ensurePackage()
   const size = statSync(pkg.archive).size
-  assert.ok(size <= 250000000, `the archive is ${size} bytes, over 250 MB`)
+  const archiveBudget = mac ? budgets.mac : budgets.start
+  assert.ok(size <= archiveBudget, `the archive is ${size} bytes, over its ${archiveBudget} byte budget`)
   const names = spawnSync('tar', ['-tJf', pkg.archive], {encoding: 'utf8', maxBuffer: 100 * 1024 * 1024})
   assert.equal(names.status, 0, 'tar -tJf failed:\n' + names.stderr)
   const listing = names.stdout.split('\n').filter(Boolean)
@@ -1273,14 +1295,16 @@ function packagePart() {
   }
   const {dir, folder} = unpackArchive(pkg)
   try {
-    for (const [label, file] of Object.entries({
+    const licenseFiles = {
       Unicode: 'Blood-Unicode.txt', notices: 'Blood-third-party-notices.txt', Blood: 'Blood.txt', ThreeBlood: 'ThreeBlood.txt', 'three.js': 'three.js.txt',
       Box3D: 'Box3D.txt', Recast: 'Recast.txt', ACL: 'ACL.txt', 'blood-3d-formats': 'blood-3d-formats.txt', Draco: 'Draco.txt', stb: 'stb.txt', Wuffs: 'Wuffs.txt',
-      dr_libs: 'dr_libs.txt', meshoptimizer: 'meshoptimizer.txt',
-      ...(mac ? {} : {LLVM: 'LLVM.txt', 'wasi-libc': 'wasi-libc.txt',
-      glibc: 'glibc.txt', libgcc: 'libgcc.txt', DirectXShaderCompiler: 'DirectXShaderCompiler.txt'}),
+      dr_libs: 'dr_libs.txt', meshoptimizer: 'meshoptimizer.txt', LLVM: 'LLVM.txt', 'wasi-libc': 'wasi-libc.txt',
+      glibc: 'glibc.txt', libgcc: 'libgcc.txt', DirectXShaderCompiler: 'DirectXShaderCompiler.txt',
       SDL: 'SDL.txt', 'wgpu-native': 'wgpu-native.txt', 'Rust crates': 'crates.txt',
-    })) {
+    }
+    const macSkipped = new Set(['LLVM', 'wasi-libc', 'glibc', 'libgcc', 'DirectXShaderCompiler'])
+    for (const [label, file] of Object.entries(licenseFiles)) {
+      if (mac && macSkipped.has(label)) continue
       const path = join(folder, 'licenses', file)
       assert.ok(existsSync(path), 'missing license: ' + label)
       assert.ok(readFileSync(path, 'utf8').trim().length > 0, 'empty license: ' + label)
@@ -1329,8 +1353,9 @@ function packagePart() {
       ['threeblood/', join(folder, '.tools/threeblood/src')],
       ['std/', join(folder, '.tools/threeblood/.tools', pinned, 'std')],
     ]
-    for (const target of ['wasm', 'linux', 'windows-x64', 'android-arm64']) {
-      const prebuilt = join(folder, 'prebuilt', target)
+    const checkPrebuilt = (target, base) => {
+      const prebuilt = join(base, 'prebuilt', target)
+      assert.ok(existsSync(prebuilt), 'missing prebuilt folder: ' + target)
       for (const rel of walkFiles(prebuilt)) {
         for (const [prefix, source] of sources) {
           if (!rel.startsWith(prefix)) continue
@@ -1340,7 +1365,169 @@ function packagePart() {
         }
       }
     }
-    console.log(`package: ${pkg.version} is ${size} bytes, owned by 0/0, with licenses and clean prebuilt files`)
+    checkPrebuilt('linux', folder)
+    // The start archive has only the files of the start; the other targets arrive in packs.
+    const forbidden = /^(toolchain|sysroot)\/|^prebuilt\/(wasm|page|windows-x64|android-arm64)\/|^\.blood\/threads-|^\.tools\/threeblood\/\.tools\/native-(linux-x64|windows-x64|android-arm64)\/|^\.tools\/threeblood\/tools\/acl\/(lib\/|bin\/libacl\.(windows-x64|android-arm64)\.a$)|\.(dll|exe|aar)$/
+    const stray = listing.map(name => name.slice(top.length)).filter(rel => forbidden.test(rel))
+    assert.deepEqual(stray, [], 'the start archive has files of another target: ' + stray.join(', '))
+    const manifestPath = join(folder, 'tools/cli/packs')
+    assert.ok(existsSync(manifestPath), 'the start archive has no pack manifest')
+    const manifest = {}
+    for (const line of readFileSync(manifestPath, 'utf8').trim().split('\n')) {
+      const [name, bytes, sha, file] = line.split(' ')
+      manifest[name] = {size: Number(bytes), sha, file}
+    }
+    assert.deepEqual(Object.keys(manifest).sort(), [...packNames].sort(), 'the pack manifest lists the wrong packs')
+    for (const pack of packNames) {
+      const file = packFile(pack)
+      assert.ok(existsSync(file), 'missing pack: ' + pack)
+      const meta = manifest[pack]
+      assert.equal(meta.file, packName(pack), 'manifest file name of ' + pack)
+      assert.equal(statSync(file).size, meta.size, 'manifest size of ' + pack)
+      assert.equal(sha256File(file), meta.sha, 'manifest SHA-256 of ' + pack)
+      assert.ok(meta.size <= budgets[pack], `${pack} pack is ${meta.size} bytes, over its ${budgets[pack]} byte budget`)
+      const packNamesResult = spawnSync('tar', ['-tJf', file], {encoding: 'utf8', maxBuffer: 100 * 1024 * 1024})
+      assert.equal(packNamesResult.status, 0, `tar -tJf ${pack} failed:\n` + packNamesResult.stderr)
+      const packListing = packNamesResult.stdout.split('\n').filter(Boolean)
+      for (const entry of packListing) {
+        assert.ok(entry.startsWith(top), `${pack} entry outside the top folder: ${entry}`)
+        const first = entry.slice(top.length).split('/')[0]
+        assert.ok(!['test', 'rivals', 'api', 'bench'].includes(first), `${pack} has ${first}/ at its top`)
+        assert.ok(!entry.includes(homedir()), `${pack} has an archive path with the home folder: ${entry}`)
+      }
+      const packVerbose = spawnSync('tar', ['--numeric-owner', '-tvJf', file], {encoding: 'utf8', maxBuffer: 100 * 1024 * 1024})
+      assert.equal(packVerbose.status, 0, `tar -tvJf ${pack} failed:\n` + packVerbose.stderr)
+      for (const line of packVerbose.stdout.split('\n').filter(Boolean)) {
+        const owner = /^\S+\s+(\d+)\/(\d+)\s/.exec(line)
+        assert.ok(owner, 'unexpected tar line in ' + pack + ': ' + line)
+        assert.equal(owner[1], '0', `${pack} owner is not 0: ${line}`)
+        assert.equal(owner[2], '0', `${pack} group is not 0: ${line}`)
+      }
+      const packDir = join(dir, 'pack-' + pack)
+      mkdirSync(packDir)
+      const unpack = spawnSync('tar', ['-xJf', file, '-C', packDir], {encoding: 'utf8', maxBuffer: 100 * 1024 * 1024})
+      assert.equal(unpack.status, 0, `tar -xJf ${pack} failed:\n` + unpack.stderr)
+      const packRoot = join(packDir, `unityengine-${pkg.version}`)
+      for (const [label, license] of Object.entries(licenseFiles)) {
+        const path = join(packRoot, 'licenses', license)
+        assert.ok(existsSync(path), `${pack} pack misses license: ${label}`)
+        assert.ok(readFileSync(path, 'utf8').trim().length > 0, `${pack} pack has empty license: ${label}`)
+      }
+      const runnerBuilt = homedir() === '/home/runner'
+        ? {compiler: ['toolchain/bin/clang-23', 'toolchain/bin/lld'], android: ['.tools/threeblood/.tools/native-android-arm64/lib/libwgpu_native.so']}[pack] ?? [] : []
+      const runnerFiles = runnerBuilt.map(rel => join(packRoot, rel))
+      const packLeaks = spawnSync('grep', ['-rlF', '--', homedir(), packDir], {encoding: 'utf8', maxBuffer: 100 * 1024 * 1024})
+      const leaked = packLeaks.stdout.split('\n').filter(Boolean).filter(path => !runnerFiles.includes(path))
+      assert.ok(packLeaks.status === 1 || (packLeaks.status === 0 && leaked.length === 0), `${pack} pack has the home folder path:\n` + leaked.join('\n') + packLeaks.stderr)
+      for (const path of runnerFiles) {
+        assert.ok(existsSync(path), 'missing runner program: ' + path)
+        const repoLeak = spawnSync('grep', ['-qF', '--', root, path], {encoding: 'utf8'})
+        assert.equal(repoLeak.status, 1, `${pack} pack has the repository path in ${path}:\n` + repoLeak.stderr)
+      }
+      if (pack === 'web') checkPrebuilt('wasm', packRoot)
+      if (pack === 'windows') checkPrebuilt('windows-x64', packRoot)
+      if (pack === 'android') {
+        checkPrebuilt('android-arm64', packRoot)
+        const aar = join(packRoot, '.tools/threeblood/.tools/native-android-arm64/SDL3.aar')
+        assert.ok(existsSync(aar), 'the android pack has no SDL3.aar')
+        const classes = execFileSync('unzip', ['-Z1', aar], {encoding: 'utf8'}).trim().split('\n')
+        assert.deepEqual(classes, ['classes.jar'], 'the android SDL3.aar has more than classes.jar')
+      }
+      rmSync(packDir, {recursive: true, force: true})
+    }
+    // AC-1: engine new and engine check work from the start archive alone, without the network.
+    const offline = join(dir, 'start-only')
+    mkdirSync(join(offline, 'home'), {recursive: true})
+    const offlineEnv = {...process.env, ENGINE_URL: 'http://127.0.0.1:1', HOME: join(offline, 'home')}
+    const startEngine = join(folder, 'tools/cli/engine')
+    const made = spawnSync(startEngine, ['new', join(offline, 'game')], {cwd: offline, env: offlineEnv, encoding: 'utf8', maxBuffer: 100 * 1024 * 1024, timeout: 120000})
+    assert.equal(made.status, 0, `engine new from the start archive failed:\n${made.stdout}${made.stderr}`)
+    const checked = spawnSync(startEngine, ['check'], {cwd: join(offline, 'game'), env: offlineEnv, encoding: 'utf8', maxBuffer: 100 * 1024 * 1024, timeout: 300000})
+    assert.equal(checked.status, 0, `engine check from the start archive failed:\n${checked.stdout}${checked.stderr}`)
+    assert.ok(!existsSync(join(folder, '.packs')), 'engine check downloaded a pack')
+    console.log(`package: ${pkg.version} is ${size} bytes, owned by 0/0, split into ${packNames.length} packs, with licenses and clean prebuilt files`)
+  } finally {
+    rmSync(dir, {recursive: true, force: true})
+  }
+}
+
+function packageBudgetPart() {
+  const budgets = readBudgets()
+  const dir = scratchDir('cli-package-budget-')
+  const check = (name, file) => spawnSync('sh', ['-c', '. "$1"; check_budget "$2" "$3"', 'sh', join(root, 'tools/package-budget'), name, file], {encoding: 'utf8'})
+  try {
+    for (const name of [...packNames, 'mac']) {
+      const file = join(dir, name)
+      writeFileSync(file, '')
+      if (name !== 'mac') {
+        truncateSync(file, budgets[name])
+        const exact = check(name, file)
+        assert.equal(exact.status, 0, `${name} at its budget fails:\n${exact.stderr}`)
+      }
+      truncateSync(file, budgets[name] + 1)
+      const result = check(name, file)
+      assert.notEqual(result.status, 0, `${name} 1 byte over its budget passes`)
+      assert.match(result.stderr, /over/, `${name} over its budget does not say why`)
+    }
+    const startOver = join(dir, 'start-over.tar.xz')
+    writeFileSync(startOver, '')
+    truncateSync(startOver, budgets.start + 1)
+    let result = check('start', startOver)
+    assert.notEqual(result.status, 0, 'the start archive 1 byte over its budget passes')
+    assert.match(result.stderr, /over/, 'the start archive over its budget does not say why')
+    const tree = join(dir, 'with-dll')
+    mkdirSync(join(tree, 'unityengine-test/prebuilt/windows-x64'), {recursive: true})
+    writeFileSync(join(tree, 'unityengine-test/prebuilt/windows-x64/bad.dll'), 'x')
+    const withDll = join(dir, 'start-with-dll.tar.xz')
+    const tar = spawnSync('tar', ['-cJf', withDll, '-C', tree, 'unityengine-test'], {encoding: 'utf8'})
+    assert.equal(tar.status, 0, tar.stderr)
+    result = check('start', withDll)
+    assert.notEqual(result.status, 0, 'a start archive with a .dll passes')
+    assert.match(result.stderr, /another target|\.dll/, 'the .dll failure does not name the target file')
+    const okTree = join(dir, 'clean')
+    mkdirSync(join(okTree, 'unityengine-test/src'), {recursive: true})
+    writeFileSync(join(okTree, 'unityengine-test/src/main.blood'), 'x')
+    const cleanStart = join(dir, 'start-clean.tar.xz')
+    const cleanTar = spawnSync('tar', ['-cJf', cleanStart, '-C', okTree, 'unityengine-test'], {encoding: 'utf8'})
+    assert.equal(cleanTar.status, 0, cleanTar.stderr)
+    result = check('start', cleanStart)
+    assert.equal(result.status, 0, `a clean start archive fails:\n${result.stderr}`)
+    // A stale flock file from a process that died does not block the next download.
+    const fakeRoot = join(dir, 'engine-root')
+    mkdirSync(join(fakeRoot, 'tools/cli'), {recursive: true})
+    mkdirSync(join(fakeRoot, '.packs'), {recursive: true})
+    copyFileSync(join(root, 'tools/cli/engine'), join(fakeRoot, 'tools/cli/engine'))
+    chmodSync(join(fakeRoot, 'tools/cli/engine'), 0o755)
+    writeFileSync(join(fakeRoot, 'tools/cli/packs'), `compiler 4 ${'0'.repeat(64)} compiler.tar.xz\n`)
+    writeFileSync(join(fakeRoot, '.packs/compiler.lock'), '')
+    const tried = spawnSync(join(fakeRoot, 'tools/cli/engine'), ['setup', 'web'], {
+      cwd: fakeRoot,
+      env: {...process.env, ENGINE_URL: 'http://127.0.0.1:1', HOME: join(fakeRoot, 'home')},
+      encoding: 'utf8', timeout: 2000,
+    })
+    assert.equal(tried.status, 1, `a left lock file stopped engine setup web:\n${tried.stdout}${tried.stderr}${tried.error ?? ''}`)
+    assert.match(tried.stderr, /cannot get the compiler pack, check the internet connection/)
+    // A build that waits while another build gets the packs finds the new compiler too.
+    const fakeScript = (path, text) => {
+      mkdirSync(dirname(join(fakeRoot, path)), {recursive: true})
+      writeFileSync(join(fakeRoot, path), '#!/bin/sh\n' + text)
+      chmodSync(join(fakeRoot, path), 0o755)
+    }
+    fakeScript('tools/cli/check', 'exit 0\n')
+    fakeScript('tools/web/build', 'fake-pack-compiler && mkdir dist\n')
+    fakeScript('other', 'echo made\n')
+    const waited = spawnSync('bash', ['-c', `
+set -eu
+exec 8> .packs/compiler.lock; flock 8
+tools/cli/engine build web > out 2>&1 8>&- & build=$!
+for i in $(seq 100); do grep -q 'waiting for another download' out && break; sleep 0.05; done
+grep -q 'waiting for another download' out || { cat out; exit 1; }
+mkdir -p toolchain/bin; mv other toolchain/bin/fake-pack-compiler; touch .packs/compiler .packs/web
+exec 8>&-
+wait $build || { cat out; exit 1; }
+[ -d build/web ]`], {cwd: fakeRoot, env: {...process.env, ENGINE_URL: 'http://127.0.0.1:1', HOME: join(fakeRoot, 'home')}, encoding: 'utf8', timeout: 20000})
+    assert.equal(waited.status, 0, `a build that waited for the compiler pack does not find the compiler:\n${waited.stdout}${waited.stderr}`)
+    console.log('package-budget: a file 1 byte over stops, a start archive with a .dll stops, a left lock does not block setup, and a build that waited finds the compiler')
   } finally {
     rmSync(dir, {recursive: true, force: true})
   }
@@ -1382,7 +1569,9 @@ async function cleanPart() {
   await checkSignalCleanup(pkg)
   const dir = scratchDir('cli-clean-')
   const containerName = `engine-cli-clean-${process.pid}-${Date.now()}`
-  let good, bad, docker
+  let docker
+  const servers = []
+  const closeAll = async () => { while (servers.length) await closeServer(servers.pop().server) }
   try {
     const archiveName = `unityengine-${pkg.version}-linux-x64.tar.xz`
     const badArchive = join(dir, 'bad.tar.xz')
@@ -1397,8 +1586,14 @@ async function cleanPart() {
     } finally {
       closeSync(fd)
     }
-    good = await startServer({'/install.sh': {file: pkg.installer}, ['/' + archiveName]: {file: pkg.archive}})
-    bad = await startServer({'/install.sh': {file: pkg.installer}, ['/' + archiveName]: {file: badArchive}})
+    const installServer = await startServer({'/install.sh': {file: pkg.installer}, ['/' + archiveName]: {file: pkg.archive}})
+    servers.push(installServer)
+    const webServer = await startServer(Object.fromEntries(['compiler', 'web'].map(name => ['/' + packName(name), {file: packFile(name)}])))
+    servers.push(webServer)
+    const linuxServer = await startServer(Object.fromEntries(['compiler', 'linux'].map(name => ['/' + packName(name), {file: packFile(name)}])))
+    servers.push(linuxServer)
+    const bad = await startServer({'/install.sh': {file: pkg.installer}, ['/' + archiveName]: {file: badArchive}})
+    servers.push(bad)
     const out = join(dir, 'out')
     mkdirSync(out)
     chmodSync(out, 0o777)
@@ -1428,11 +1623,11 @@ printf "pub fn Bad() {\\n    let x = noSuchName\\n}\\n" >> main.blood
 if engine check > /tmp/check.txt 2>&1; then echo "a check with a wrong name passed" >&2; exit 1; fi
 grep -q "$PWD/main.blood:" /tmp/check.txt || { cat /tmp/check.txt >&2; exit 1; }
 cp /tmp/main.blood main.blood
-engine build web
+ENGINE_URL=${webServer.url} engine build web
 if engine build web --single > /tmp/single.txt 2>&1; then echo "--single without Node passed" >&2; exit 1; fi
 [ "$(wc -l < /tmp/single.txt)" -eq 1 ] && grep -q "Node.js" /tmp/single.txt || { cat /tmp/single.txt >&2; exit 1; }
 [ ! -e build/my_game.html ] || { echo "a page without Node" >&2; exit 1; }
-engine build linux
+ENGINE_URL=${linuxServer.url} engine build linux
 mkdir -p tests
 cat > tests/smoke.blood <<EOF
 namespace my_game
@@ -1446,8 +1641,18 @@ cp -R build/. /out/
 cd "$HOME"
 engine new full --game
 cd full
-engine build web
-engine build linux
+ENGINE_URL=http://127.0.0.1:1 engine build web
+ENGINE_URL=http://127.0.0.1:1 engine build linux
+`
+    const linuxFirstScript = `
+curl -fsSL "$ENGINE_URL/install.sh" -o /tmp/install2.sh
+sh /tmp/install2.sh
+export PATH="$HOME/.local/bin:$PATH"
+cd "$HOME"
+engine new linux-only
+cd linux-only
+ENGINE_URL=${linuxServer.url} engine build linux
+ENGINE_URL=http://127.0.0.1:1 engine build linux
 `
     const nodeScript = `
 export PATH="$HOME/.local/bin:$PATH"
@@ -1455,6 +1660,7 @@ cd "$HOME/my game"
 cp -R build/web /tmp/plain
 engine build web --single
 diff -r /tmp/plain build/web
+ENGINE_URL=http://127.0.0.1:1 engine build linux
 cp build/my_game.html /out/
 `
     const script = `
@@ -1466,11 +1672,14 @@ rm -rf /var/lib/apt/lists/*
 useradd -m -s /bin/sh player
 uid=$(id -u player)
 gid=$(id -g player)
-setpriv --reuid="$uid" --regid="$gid" --init-groups env HOME=/home/player ENGINE_URL=${good.url} PATH="$PATH" sh -eu -c '${playerScript}'
+setpriv --reuid="$uid" --regid="$gid" --init-groups env HOME=/home/player ENGINE_URL=${installServer.url} PATH="$PATH" sh -eu -c '${playerScript}'
+mkdir -p /home/linuxuser
+chown "$uid:$gid" /home/linuxuser
+setpriv --reuid="$uid" --regid="$gid" --init-groups env HOME=/home/linuxuser ENGINE_URL=${installServer.url} PATH="$PATH" sh -eu -c '${linuxFirstScript}'
 apt-get update
 apt-get install -y --no-install-recommends nodejs
 echo "node $(node --version)"
-setpriv --reuid="$uid" --regid="$gid" --init-groups env HOME=/home/player PATH="$PATH" sh -eu -c '${nodeScript}'
+setpriv --reuid="$uid" --regid="$gid" --init-groups env HOME=/home/player ENGINE_URL=http://127.0.0.1:1 PATH="$PATH" sh -eu -c '${nodeScript}'
 mkdir -p /home/bad
 chown "$uid:$gid" /home/bad
 if setpriv --reuid="$uid" --regid="$gid" --init-groups env HOME=/home/bad ENGINE_URL=${bad.url} PATH="$PATH" sh -eu -c '
@@ -1495,10 +1704,22 @@ cat /tmp/bad.out
     assert.ok(output.includes('the archive has a wrong SHA-256'), 'the changed archive stops the install:\n' + output)
     for (const file of ['web/index.html', 'web/app.wasm', 'linux/threeblood-host'])
       assert.ok(existsSync(join(out, file)), 'the container copied ' + file)
-    await closeServer(good.server)
-    good = null
-    await closeServer(bad.server)
-    bad = null
+    assert.match(output, /engine: getting compiler pack \([0-9.]+ MB\)/, 'the first build names the compiler pack and its size:\n' + output)
+    assert.match(output, /engine: getting web pack \([0-9.]+ MB\)/, 'the first web build names the web pack and its size:\n' + output)
+    assert.match(output, /engine: getting linux pack \([0-9.]+ MB\)/, 'the first Linux build names the Linux pack and its size:\n' + output)
+    assert.ok(!output.includes('getting windows pack') && !output.includes('getting android pack'), 'a web or Linux build got another target pack:\n' + output)
+    const countPath = (server, file) => server.paths().filter(path => path === '/' + file).length
+    assert.equal(countPath(installServer, archiveName), 2, 'the start archive is downloaded once for each install')
+    assert.equal(countPath(installServer, 'install.sh'), 2, 'the installer is downloaded once for each install')
+    const webPaths = webServer.paths()
+    assert.equal(webPaths.length, 2, 'the first web build requested other packs: ' + webPaths.join(', '))
+    assert.equal(countPath(webServer, packName('compiler')), 1, 'the first web build downloads compiler once')
+    assert.equal(countPath(webServer, packName('web')), 1, 'the first web build downloads web once')
+    const linuxPaths = linuxServer.paths()
+    assert.equal(linuxPaths.length, 3, 'the first Linux builds requested other packs: ' + linuxPaths.join(', '))
+    assert.equal(countPath(linuxServer, packName('compiler')), 1, 'a first Linux build downloads compiler once')
+    assert.equal(countPath(linuxServer, packName('linux')), 2, 'each fresh engine downloads linux once')
+    await closeAll()
     await browser(join(out, 'web'), async page => {
       const errors = []
       page.on('pageerror', error => errors.push(error.message))
@@ -1554,8 +1775,7 @@ cat /tmp/bad.out
     if (!await waitForExit(removal, 30000)) {
       try { removal.kill('SIGKILL') } catch {}
     }
-    if (good) await closeServer(good.server)
-    if (bad) await closeServer(bad.server)
+    await closeAll()
     rmSync(dir, {recursive: true, force: true})
   }
 }
@@ -1566,14 +1786,86 @@ async function exportPart() {
   const pkg = ensurePackage()
   const {dir, folder} = unpackArchive(pkg)
   const name = `engine-cli-export-${process.pid}`
+  const servers = []
+  const closeAll = async () => { while (servers.length) await closeServer(servers.pop().server) }
   try {
     const out = join(dir, 'out')
     mkdirSync(out)
     execFileSync('docker', ['build', '-q', '-t', 'engine-cli-export', '-'], {input: `FROM debian:12-slim
-RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates default-jdk-headless unzip && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates default-jdk-headless unzip xz-utils && rm -rf /var/lib/apt/lists/*
 `})
     const real = process.env.EXPORT_SETUP === '1'
     const kit = process.env.XWIN_CACHE_DIR ?? join(homedir(), '.cache/cargo-xwin'), sdk = process.env.ANDROID_HOME ?? join(homedir(), 'Android/Sdk')
+
+    // AC-4: a wrong SHA-256 and an interrupted download install nothing, and the next setup works.
+    const {dir: checkDir, folder: checkFolder} = unpackArchive(pkg)
+    try {
+      const checkEngine = join(checkFolder, 'tools/cli/engine')
+      const manifestPath = join(checkFolder, 'tools/cli/packs')
+      const manifest = readFileSync(manifestPath, 'utf8')
+      writeFileSync(manifestPath, manifest.split('\n').map(line => {
+        const [pack, bytes, , file] = line.split(' ')
+        return pack === 'compiler' ? `${pack} ${bytes} ${'0'.repeat(64)} ${file}` : line
+      }).join('\n'))
+      const packsServer = await startServer(Object.fromEntries(packNames.map(pack => ['/' + packName(pack), {file: packFile(pack)}])))
+      servers.push(packsServer)
+      const refused = await startProcess(checkEngine, ['setup', 'web'], {cwd: checkDir, env: {...process.env, ENGINE_URL: packsServer.url, HOME: join(checkDir, 'home')}})
+      let refusedDone
+      try {
+        refusedDone = await waitForExit(refused, 120000)
+      } finally {
+        await stopProcess(refused)
+      }
+      assert.ok(refusedDone, 'the wrong SHA-256 setup did not end:\n' + refused.output)
+      assert.notEqual(refused.exitCode, 0, 'a pack with a wrong SHA-256 installs')
+      assert.match(refused.output, /wrong SHA-256/, 'the wrong pack does not name the SHA-256 check:\n' + refused.output)
+      assert.ok(!existsSync(join(checkFolder, 'toolchain')), 'a wrong pack left the compiler')
+      assert.ok(!existsSync(join(checkFolder, 'prebuilt/wasm')), 'a wrong pack left the web files')
+      const packState = join(checkFolder, '.packs')
+      const packLeft = () => existsSync(packState) ? readdirSync(packState).filter(file => !file.endsWith('.lock')) : []
+      assert.deepEqual(packLeft(), [], 'a wrong pack left pack state')
+      writeFileSync(manifestPath, manifest)
+      const slow = await startServer({['/' + packName('compiler')]: {file: packFile('compiler'), slow: true}})
+      servers.push(slow)
+      const slowChild = await startProcess(checkEngine, ['setup', 'web'], {cwd: checkDir, env: {...process.env, ENGINE_URL: slow.url, HOME: join(checkDir, 'home')}})
+      try {
+        const deadline = Date.now() + 15000
+        while (slow.requested() === 0 && Date.now() < deadline) await sleep(50)
+        assert.ok(slow.requested() > 0, 'the engine did not start the compiler download')
+        await sleep(300)
+        assert.equal(slowChild.exitCode, null, 'the engine ended before the download was interrupted')
+        process.kill(-slowChild.pid, 'SIGTERM')
+        assert.ok(await waitForExit(slowChild, 10000), 'the engine did not end after an interrupted pack download:\n' + slowChild.output)
+      } finally {
+        await stopProcess(slowChild)
+      }
+      assert.ok(!existsSync(join(checkFolder, 'toolchain')), 'an interrupted download left the compiler')
+      assert.deepEqual(packLeft(), [], 'an interrupted download left pack state')
+      const good = await startServer(Object.fromEntries(['compiler', 'web'].map(pack => ['/' + packName(pack), {file: packFile(pack)}])))
+      servers.push(good)
+      const env = {...process.env, ENGINE_URL: good.url, HOME: join(checkDir, 'home')}
+      const a = await startProcess(checkEngine, ['setup', 'web'], {cwd: checkDir, env})
+      const b = await startProcess(checkEngine, ['setup', 'web'], {cwd: checkDir, env})
+      try {
+        const doneA = await waitForExit(a, 120000)
+        const doneB = await waitForExit(b, 120000)
+        assert.ok(doneA && doneB, 'concurrent setup did not finish:\n' + a.output + b.output)
+      } finally {
+        await stopProcess(a)
+        await stopProcess(b)
+      }
+      assert.equal(a.exitCode, 0, 'setup after failures failed:\n' + a.output)
+      assert.equal(b.exitCode, 0, 'the second concurrent setup failed:\n' + b.output)
+      assert.equal(good.paths().filter(path => path === '/' + packName('compiler')).length, 1, 'two builds downloaded the compiler pack twice: ' + good.paths().join(', '))
+      assert.equal(good.paths().filter(path => path === '/' + packName('web')).length, 1, 'two builds downloaded the web pack twice: ' + good.paths().join(', '))
+      assert.ok(existsSync(join(checkFolder, 'toolchain/bin/clang-23')), 'setup installed no compiler')
+      assert.ok(existsSync(join(checkFolder, 'prebuilt/page/index.html')), 'setup installed no web page')
+    } finally {
+      rmSync(checkDir, {recursive: true, force: true})
+    }
+
+    const exportServer = await startServer(Object.fromEntries(['compiler', 'windows', 'android'].map(pack => ['/' + packName(pack), {file: packFile(pack)}])))
+    servers.push(exportServer)
     const script = `
 engine=/sdk/tools/cli/engine
 for tool in clang lld node cargo gcc; do
@@ -1590,18 +1882,34 @@ for target in windows android macos ios; do
 done
 if echo n | $engine setup windows; then echo "a refused license installs" >&2; exit 1; fi
 [ ! -e "$HOME/.cache/cargo-xwin/xwin" ] || exit 1
+[ ! -e /sdk/.packs ] || { echo "a refused license installed a pack" >&2; exit 1; }
 ${ADD_PANEL}
-${real ? '$engine setup windows --accept-license; $engine setup android --accept-license' : 'export XWIN_CACHE_DIR=/kit ANDROID_HOME=/android'}
-$engine build windows
-$engine build android
+${real ? '' : 'export XWIN_CACHE_DIR=/kit ANDROID_HOME=/android'}
+for target in windows android; do
+  if $engine build $target > /tmp/nopack 2>&1; then echo "$target builds without its pack" >&2; exit 1; fi
+  sed "s/^/refused: /" /tmp/nopack
+done
+${real ? `ENGINE_URL=${exportServer.url} $engine setup windows --accept-license\nENGINE_URL=${exportServer.url} $engine setup android --accept-license` : `ENGINE_URL=${exportServer.url} $engine setup windows\nENGINE_URL=${exportServer.url} $engine setup android`}
+ENGINE_URL=http://127.0.0.1:1 $engine build windows
+ENGINE_URL=http://127.0.0.1:1 $engine build android
 cp -R build/. /out/
 `
-    const run = spawnSync('docker', ['run', '--rm', '--name', name, '--user', `${process.getuid()}:${process.getgid()}`, '-e', 'HOME=/tmp/home',
+    const run = await startProcess('docker', ['run', '--rm', '--name', name, '--network', 'host', '--user', `${process.getuid()}:${process.getgid()}`, '-e', 'HOME=/tmp/home',
       '-v', `${folder}:/sdk`, '-v', `${out}:/out`, ...(real ? [] : ['-v', `${kit}:/kit:ro`, '-v', `${sdk}:/android:ro`]),
-      'engine-cli-export', 'sh', '-eu', '-c', script], {encoding: 'utf8', maxBuffer: 100 * 1024 * 1024, timeout: (real ? 45 : 10) * 60000})
-    assert.equal(run.status, 0, `the export failed:\n${run.stdout}${run.stderr}`)
+      'engine-cli-export', 'sh', '-eu', '-c', script], {cwd: root})
+    let runDone
+    try {
+      runDone = await waitForExit(run, (real ? 45 : 10) * 60000)
+    } finally {
+      await stopProcess(run)
+    }
+    assert.ok(runDone, 'the export did not finish:\n' + run.output)
+    assert.equal(run.exitCode, 0, `the export failed:\n${run.output}`)
     for (const line of ['run this one time first: engine setup windows', 'run this one time first: engine setup android',
-      'a build for macos needs a Mac', 'a build for ios needs a Mac']) assert.ok(run.stdout.includes('refused: engine: ' + line), `no message "${line}":\n` + run.stdout)
+      'a build for macos needs a Mac', 'a build for ios needs a Mac']) assert.ok(run.output.includes('refused: engine: ' + line), `no message "${line}":\n` + run.output)
+    assert.equal(exportServer.paths().filter(path => path === '/' + packName('compiler')).length, 1, 'the export setup downloaded compiler more than once: ' + exportServer.paths().join(', '))
+    assert.equal(exportServer.paths().filter(path => path === '/' + packName('windows')).length, 1, 'engine setup windows did not download its pack once')
+    assert.equal(exportServer.paths().filter(path => path === '/' + packName('android')).length, 1, 'engine setup android did not download its pack once')
     const exe = readFileSync(join(out, 'windows/threeblood-host.exe'))
     assert.equal(exe.readUInt16LE(exe.readUInt32LE(60) + 4), 0x8664, 'the Windows program is for x64')
     for (const file of ['SDL3.dll', 'wgpu_native.dll', 'threeblood_sound.dll', 'dxcompiler.dll', 'dxil.dll', 'LICENSE-DirectXShaderCompiler', 'LICENSE-Yoga', 'LICENSE-Inter'])
@@ -1616,6 +1924,7 @@ cp -R build/. /out/
     if (process.env.EXPORT_OUT) cpSync(out, process.env.EXPORT_OUT, {recursive: true})
     console.log('export: a clean Debian 12 builds the Windows and the Android game, and each missing part has a message')
   } finally {
+    await closeAll()
     spawnSync('docker', ['rm', '-f', name], {stdio: 'ignore'})
     rmSync(dir, {recursive: true, force: true})
   }
@@ -1625,6 +1934,12 @@ async function gamePart() {
   const pkg = ensurePackage()
   const {dir, folder} = unpackArchive(pkg)
   try {
+    if (!mac) {
+      for (const pack of ['compiler', 'web', 'linux']) {
+        const unpacked = spawnSync('tar', ['-xJf', packFile(pack), '-C', folder, '--strip-components=1'], {encoding: 'utf8'})
+        assert.equal(unpacked.status, 0, `tar -xJf ${pack} failed:\n` + unpacked.stderr)
+      }
+    }
     const stub = join(dir, 'stub')
     mkdirSync(stub)
     for (const name of ['node', 'cargo', 'llvm-ar']) {
@@ -1970,7 +2285,7 @@ pub fn Twice(b:MonoBehaviour,step:i32) -> YieldInstruction {
   }
 }
 
-const parts = {test: testPart, api, scaffold, starter, mcp, errors, check, 'check-time': checkTime, run, stats, single, package: packagePart, clean: cleanPart, export: exportPart, game: gamePart}
+const parts = {test: testPart, api, scaffold, starter, mcp, errors, check, 'check-time': checkTime, run, stats, single, package: packagePart, 'package-budget': packageBudgetPart, clean: cleanPart, export: exportPart, game: gamePart}
 const chosen = process.argv[2] ? [process.argv[2]] : ['api', 'scaffold', 'errors', 'check', 'run']
 for (const part of chosen) {
   assert.ok(parts[part], 'unknown part: ' + part)

@@ -561,7 +561,7 @@ fn canvasFollowOf(c:Canvas) -> CanvasFollow {
         let ct=cam.transform()
         let p=ct.position()
         let q=ct.rotation()
-        let r=cam.pixelRect()
+        let r=cam.area()
         let target=cam.targetTexture()
         f.ortho=cam.orthographic()
         f.orthoSize=cam.orthographicSize()

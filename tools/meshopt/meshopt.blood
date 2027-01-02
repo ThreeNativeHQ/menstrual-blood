@@ -2,10 +2,14 @@ namespace std.meshopt
 pub shareable extern service Optimizer {
     fn cache(indices:u64,count:u64,vertices:u64) = "meshopt_cache";
     fn fetch(remap:u64,indices:u64,count:u64,vertices:u64) -> u64 = "meshopt_fetch";
+    fn level(out:u64,indices:u64,count:u64,positions:u64,vertices:u64,attributes:u64,weights:u64,values:u64,target:u64,error:u64) -> u64 = "meshopt_level";
 }
 pub fn cache(indices:u64,count:u64,vertices:u64) {
     provide { std.Unsafe } { provide { Optimizer } { Optimizer.cache(indices,count,vertices) } }
 }
 pub fn fetch(remap:u64,indices:u64,count:u64,vertices:u64) -> u64 {
     provide { std.Unsafe } { provide { Optimizer } { Optimizer.fetch(remap,indices,count,vertices) } }
+}
+pub fn level(out:u64,indices:u64,count:u64,positions:u64,vertices:u64,attributes:u64,weights:u64,values:u64,target:u64,error:u64) -> u64 {
+    provide { std.Unsafe } { provide { Optimizer } { Optimizer.level(out,indices,count,positions,vertices,attributes,weights,values,target,error) } }
 }
