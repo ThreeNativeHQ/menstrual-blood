@@ -237,6 +237,67 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: pictures-download, path: pictures }
 
+  linux-download:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - *checkout
+      - *setup
+      - name: System packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends default-jdk-headless unzip rsync \
+            libasound2-dev libpulse-dev libudev-dev libdbus-1-dev \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev \
+            wayland-protocols libdecor-0-dev libegl-dev
+      - name: Rust targets
+        run: rustup target add x86_64-pc-windows-msvc aarch64-linux-android
+      - name: cargo-xwin
+        run: |
+          mkdir -p "$HOME/.cargo/bin"
+          curl -fsSL https://github.com/rust-cross/cargo-xwin/releases/download/v0.23.1/cargo-xwin-v0.23.1.x86_64-unknown-linux-musl.tar.gz -o xwin.tar.gz
+          echo 'c492c6dfb7e5ac0eee586b796e0fc950ba13077e7f0bbb046f445d71790d5360  xwin.tar.gz' | sha256sum -c -
+          tar xf xwin.tar.gz -C "$HOME/.cargo/bin"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          XWIN_ARCH=x86_64 cargo xwin cache xwin
+      - name: Package
+        run: nice -n 19 tools/package 0.0.1-test
+      - name: Check sizes, licenses and packs
+        run: |
+          npm ci --ignore-scripts
+          node test/cli.mjs package
+          node test/cli.mjs package-budget
+      - name: Sizes and budgets
+        if: always()
+        run: |
+          . tools/package-budget
+          {
+            echo '| Download | Size (bytes) | Budget (bytes) |'
+            echo '|---|---:|---:|'
+            for name in start compiler web linux windows android; do
+              if [ "$name" = start ]; then file=.package/unityengine-0.0.1-test-linux-x64.tar.xz; else file=.package/unityengine-0.0.1-test-linux-x64-$name.tar.xz; fi
+              [ -f "$file" ] || continue
+              case "$name" in
+                start) limit=$start ;;
+                compiler) limit=$compiler ;;
+                web) limit=$web ;;
+                linux) limit=$linux ;;
+                windows) limit=$windows ;;
+                android) limit=$android ;;
+              esac
+              echo "| $name | $(wc -c < "$file" | tr -d ' ') | $limit |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-download
+          include-hidden-files: true
+          if-no-files-found: error
+          path: |
+            .package/install.sh
+            .package/*.tar.xz
+          retention-days: 3
+
   compare:
     needs: [programs, windows, android, apple, mac-download]
     if: always()

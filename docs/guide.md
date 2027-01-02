@@ -37,9 +37,12 @@ engine run
 | `engine test [name]` | Linux only. Runs one test or all tests in `tests/` |
 | `engine shot <file.png> [seconds]` | Builds the game and saves a picture after 2 seconds, or after the number of seconds you give, without input |
 | `engine build windows`, `macos`, `android`, `ios` or `iphone` | Writes the player for [that system](#export-a-game) |
-| `engine setup windows` or `android` | Gets the files of Microsoft or Google for that export, one time |
+| `engine setup web` or `linux` | Gets the compiler and target files early, for work without internet |
+| `engine setup windows` or `android` | Gets the files of Microsoft or Google for that export, and its engine files, one time |
 | `engine api <words>` | Searches the API, for example `engine api bloom` |
 | `engine api` | Shows the number of names, the folder of the source and the paths of the four guides |
+
+The first web or Linux build downloads the compiler and that target's files by itself, after one line with their name and size. `engine setup web` or `engine setup linux` gets them early for work without internet.
 
 An error of `engine check` or of a build shows the file, line and column in your game. The name `engine` can still change before version 1.0.
 
@@ -191,6 +194,8 @@ engine build windows   # build/windows/threeblood-host.exe
 engine setup android   # one time: 2.6 GB on disk, from Google, and it asks for their license
 engine build android   # build/android/threeblood.apk
 ```
+
+A Windows or Android build stops before it starts when its engine pack is missing, and names the setup command.
 
 Each build gives one program with the engine and the game in it. `tools/native/build <game> <folder> <target>` in the clone does the same.
 

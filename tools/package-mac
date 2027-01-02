@@ -51,6 +51,7 @@ crate_licenses "${CARGO_HOME:-$HOME/.cargo}/registry/src"
 trim_stage
 rm -rf "$acl/host/platforms/android" "$acl/tools/acl/lib" "$acl/tools/compiler" "$stage/tools/web/build"
 COPYFILE_DISABLE=1 tar -C "$pkg/stage" --uid 0 --gid 0 --numeric-owner -cJf "$out.tmp" "unityengine-$version"
+check_budget mac "$out.tmp"
 mv "$out.tmp" "$out"
 mac_sha=$(shasum -a 256 "$out" | cut -d' ' -f1)
 write_installer

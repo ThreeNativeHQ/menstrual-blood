@@ -67,11 +67,11 @@ The [roadmap](docs/releases/v1.0.0.md) has the order of the work, and the [PRD i
 
 ## Build the download
 
-The [releases](https://github.com/ThreeNativeHQ/bloodvolt/releases) have one archive with the engine and its compilers, for the web, Linux, Windows and Android. To build it in the clone, you need the tools of [Build from source](#build-from-source), `engine setup windows`, `engine setup android`, Docker, rsync and `dpkg-deb`. The build downloads about 2 GB:
+Each [release](https://github.com/ThreeNativeHQ/bloodvolt/releases) needs `install.sh` and every `unityengine-<version>-*.tar.xz` file of `.package`: the start archive and the packs for the compiler, web, Linux, Windows and Android. Without a pack, the first build of that target fails. To build them in the clone, you need the tools of [Build from source](#build-from-source), `engine setup windows`, `engine setup android`, Docker, rsync and `dpkg-deb`. The build downloads about 2 GB:
 
 ```sh
 tools/package 0.0.1
 ENGINE_URL="file://$PWD/.package" .package/install.sh
 ```
 
-`ENGINE_URL` is the folder or address with the archive.
+`ENGINE_URL` is the folder or address with `install.sh` and every `unityengine-<version>-*.tar.xz` file.

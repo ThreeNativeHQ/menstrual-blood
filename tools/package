@@ -9,6 +9,7 @@ toolchain=$pkg/toolchain
 sysroot=$pkg/sysroot
 "$root/tools/llvm" "$toolchain" "$llvm"
 ln -sf lld "$toolchain/bin/lld-link"
+ln -sf llvm-ar "$toolchain/bin/llvm-lib"
 printf '%s\n' '--sysroot=<CFGDIR>/../../sysroot' > "$toolchain/bin/x86_64-unknown-linux-gnu.cfg"
 
 if [ ! -f "$sysroot/usr/include/stdio.h" ] || [ ! -f "$sysroot/usr/share/doc/gcc-10-base/copyright" ]; then
@@ -61,6 +62,8 @@ for target in windows-x64 android-arm64; do "$acl/tools/acl/build" $target > /de
 mv "$built" "$acl/tools/acl/bin"
 rm -rf "$acl/.tools/acl-source" "$acl/.tools/acl.lock"
 
+stage_libraries wasm linux windows-x64 android-arm64
+
 # The prebuilt page comes from a full web build of the smallest game.
 page=$pkg/work/page
 rm -rf "$page"
@@ -69,8 +72,10 @@ mkdir -p "$page"
 mkdir -p "$stage/prebuilt/page"
 cp -a "$page/dist/." "$stage/prebuilt/page/"
 rm -f "$stage/prebuilt/page/app.wasm"
-
-stage_libraries wasm linux windows-x64 android-arm64
+for binary in "$stage"/.blood/threads-*; do
+    [ -f "$binary" ] || continue
+    strip "$binary"
+done
 # The native host is Blood source of ThreeBlood. Its C and Rust libraries are ready.
 "$root/tools/package-host" "$acl/.tools/native-linux-x64"
 # The Rust of this PC makes the sound library of the other two. The paths of this PC stay out of it.
@@ -87,11 +92,18 @@ for target in windows-x64 android-arm64; do
     "$acl/tools/native/setup" $target
 done
 rm -rf "$acl/.tools/downloads"
+aar=$acl/.tools/native-android-arm64/SDL3.aar
+aar_tmp=$(mktemp -d)
+unzip -q -j "$aar" classes.jar -d "$aar_tmp"
+rm -f "$aar"
+( cd "$aar_tmp" && jar cfM "$aar" classes.jar )
+rm -rf "$aar_tmp"
 sound 'cargo xwin build' x86_64-pc-windows-msvc
 cp "$pkg/host-target/export/x86_64-pc-windows-msvc/release/threeblood_sound.dll" "$acl/.tools/native-windows-x64/"
 cp "$pkg/host-target/export/x86_64-pc-windows-msvc/release/threeblood_sound.dll.lib" "$acl/.tools/native-windows-x64/lib/threeblood_sound.lib"
 export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-${ANDROID_HOME:-$HOME/Android/Sdk}/ndk/28.2.13676358}"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang"
+export CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
 sound 'cargo build' aarch64-linux-android
 cp "$pkg/host-target/export/aarch64-linux-android/release/libthreeblood_sound.so" "$acl/.tools/native-android-arm64/lib/"
 stage_licenses
@@ -181,12 +193,47 @@ done
 rm -rf "$stage/sysroot"
 mv "$min" "$stage/sysroot"
 
+split=$pkg/work/packs
+rm -rf "$split"
+pack_move() {
+    pack=$1
+    shift
+    dest=$split/$pack/unityengine-$version
+    for rel in "$@"; do
+        mkdir -p "$dest/$(dirname "$rel")"
+        mv "$stage/$rel" "$dest/$rel"
+    done
+}
+for binary in "$stage"/.blood/threads-*; do
+    [ -f "$binary" ] || continue
+    pack_move web "${binary#"$stage"/}"
+done
+pack_move compiler toolchain
+pack_move web prebuilt/wasm prebuilt/page .tools/threeblood/tools/acl/lib
+pack_move linux sysroot .tools/threeblood/.tools/native-linux-x64
+pack_move windows prebuilt/windows-x64 .tools/threeblood/.tools/native-windows-x64 .tools/threeblood/tools/acl/bin/libacl.windows-x64.a
+pack_move android prebuilt/android-arm64 .tools/threeblood/.tools/native-android-arm64 .tools/threeblood/tools/acl/bin/libacl.android-arm64.a
+for pack in compiler web linux windows android; do
+    cp -a "$stage/licenses" "$split/$pack/unityengine-$version/licenses"
+done
+trap 'rm -rf "$split"; rm -f "$pkg"/*.tmp' EXIT
+rm -f "$pkg"/unityengine-$version-linux-x64-*.tar.xz
+manifest=$stage/tools/cli/packs
+: > "$manifest"
+for pack in compiler web linux windows android; do
+    file=$pkg/unityengine-$version-linux-x64-$pack.tar.xz
+    tmp=$file.tmp
+    rm -f "$tmp"
+    tar -C "$split/$pack" --owner=0 --group=0 --numeric-owner --sort=name -cf - "unityengine-$version" | xz -T0 -6 > "$tmp"
+    check_budget "$pack" "$tmp"
+    mv "$tmp" "$file"
+    printf '%s %s %s %s\n' "$pack" "$(stat -c %s "$file")" "$(sha256sum "$file" | cut -d' ' -f1)" "${file##*/}" >> "$manifest"
+done
 tmp=$out.tmp
-trap 'rm -f "$tmp"' EXIT
 rm -f "$tmp"
 tar -C "$pkg/stage" --owner=0 --group=0 --numeric-owner --sort=name -cf - "unityengine-$version" | xz -T0 -6 > "$tmp"
 size=$(stat -c %s "$tmp")
-[ "$size" -le $((250 * 1024 * 1024)) ] || { echo "error: archive is larger than 250 MB: $size bytes" >&2; exit 1; }
+check_budget start "$tmp"
 mv "$tmp" "$out"
 linux_sha=$(sha256sum "$out" | cut -d' ' -f1)
 write_installer

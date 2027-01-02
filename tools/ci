@@ -18,7 +18,7 @@ const parts = {
   'app-settings': ['web', 'linux'],
   assets: ['game', 'web', 'ktx2'],
   bridge: ['handle', 'kept', 'scenes'],
-  cli: ['api', 'scaffold', 'starter', 'errors', 'check', 'run', 'single', 'test move', 'test cases', 'test hang', 'test types', 'test isolation', 'test pictures', 'test discovery', 'test web', 'test linux'],
+  cli: ['api', 'scaffold', 'starter', 'errors', 'check', 'run', 'single', 'test move', 'test cases', 'test hang', 'test types', 'test isolation', 'test pictures', 'test discovery', 'test web', 'test linux', 'package-budget'],
   dynamicResolution: ['browser'],
   frameTiming: ['browser'],
   mesh: ['clones', 'holders', 'crowd', 'loaded', 'data'],
@@ -53,7 +53,7 @@ const seconds = {
   testing: 82, 'ui dense': 91, 'cli test hang': 90, 'cli test linux': 72, physics: 76, animation: 32, scripts: 33, 'cli test discovery': 33,
   'ui unused': 30, forms: 23, 'cli check': 21, 'cli test types': 21, definitions: 16, shorthand: 19, audio: 20, realtime: 19, 'ui unity': 17,
   particles: 17, 'ui listeners': 16, 'ui tailwind': 12, 'mesh-forms': 11, language: 10, threads: 9, 'texture-forms': 8, 'ui check': 6,
-  'ui classes': 5, math: 6, 'ui text': 5, 'ui yoga': 4, 'cli api': 4, 'ui compare': 3, 'gpu-lock': 2, 'speed round': 1, naming: 1,
+  'ui classes': 5, math: 6, 'ui text': 5, 'ui yoga': 4, 'cli api': 4, 'ui compare': 3, 'gpu-lock': 2, 'speed round': 1, naming: 1, 'cli package-budget': 1,
   // The parts of pull request 12.
   'bridge handle': 123, 'bridge kept': 210, 'bridge scenes': 329, 'mesh clones': 113, 'mesh holders': 121, 'mesh crowd': 158, 'mesh loaded': 260, 'mesh data': 96,
   // The parts of pull request 24. No CI run of the branch yet: the seconds of the Debian laptop, 2027-01-01.
