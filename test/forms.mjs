@@ -13,7 +13,7 @@ function tool() {
   const dir = mkdtempSync(join(tmpdir(), 'ua025-tool-'))
   try {
     for (const path of ['tools/api-status.mjs', 'api', 'src', 'test', 'README.md', 'docs/api']) cpSync(path, join(dir, path), { recursive: true })
-    const run = () => spawnSync(process.execPath, [join(dir, 'tools/api-status.mjs'), '--prd', '005'], { encoding: 'utf8' })
+    const run = (args = ['--prd', '005']) => spawnSync(process.execPath, [join(dir, 'tools/api-status.mjs'), ...args], { encoding: 'utf8' })
     const form = 'missing form Vector3.Scale(scale:Vector3)'
     const before = run()
     assert.ok(!before.stdout.includes(form), before.stdout + before.stderr)
@@ -27,8 +27,22 @@ function tool() {
     // A line that names the form excuses that form.
     appendFileSync(join(dir, 'api/unity/checked/005.txt'), '\ndiffers Vector3.Scale(scale:Vector3): a test reason\n')
     assert.ok(!run().stdout.includes(form))
+    // docs/api/missing.md has each member that Blood does not have, and a member of UI Toolkit counts when Blood has it.
+    const missing = type => {
+      const written = run([])
+      assert.equal(written.status, 0, written.stderr)
+      return readFileSync(join(dir, 'docs/api/missing.md'), 'utf8').split('\n').find(line => line.startsWith(`- \`${type}\``)) ?? ''
+    }
+    assert.match(missing('Rigidbody2D'), /\bAddForce\b/)
+    assert.equal(missing('Rigidbody'), '', 'a complete type is not in the list')
+    assert.doesNotMatch(missing('UIElements.VisualElement'), /\bInsert\b/)
+    const elements = join(dir, 'src/ui/elements.blood'), ui = readFileSync(elements, 'utf8')
+    const less = ui.replace(/^pub fn VisualElement\.Insert\(.*$/m, line => line.replace('pub fn', 'fn'))
+    assert.notEqual(less, ui)
+    writeFileSync(elements, less)
+    assert.match(missing('UIElements.VisualElement'), /\bInsert\b/)
   } finally { rmSync(dir, { recursive: true, force: true }) }
-  console.log('The status tool reports a removed form')
+  console.log('The status tool reports a removed form and lists each missing member')
 }
 
 // The values of test/golden/forms in the order in which test/forms/app writes them.

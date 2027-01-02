@@ -189,7 +189,7 @@ You install only BloodVolt. When the Unity API cannot draw what you need, for ex
 
 [![Status of the UnityEngine API in Blood](docs/api/status.svg)](docs/releases/v1.0.0.md)
 
-One box is one type, one cell is one public member, and an enum is one cell. Green cells have a test that compares them with Unity 6000.7. The [roadmap](docs/releases/v1.0.0.md) gives the order, [v0.2.0](docs/releases/v0.2.0.md) is the next version, and [docs/api](docs/api/) lists the work for each PRD. [Differences](docs/api/differences.md) lists each exception with its reason.
+One box is one type, one cell is one public member, and an enum is one cell. Green cells have a test that compares them with Unity 6000.7. The [roadmap](docs/releases/v1.0.0.md) gives the order, [v0.2.0](docs/releases/v0.2.0.md) is the next version, and [docs/api](docs/api/) lists the work for each PRD. [Differences](docs/api/differences.md) lists each exception with its reason, and [Missing](docs/api/missing.md) lists what Blood does not have yet.
 <!-- api-status:end -->
 
 </details>
