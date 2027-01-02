@@ -18,6 +18,21 @@ One package does all the UI work. An app gives it a `.uxml` file with Tailwind c
 | A ThreeBlood app | One line to show a screen, one line for each event |
 | An app with its own renderer | Send the input, draw one list of triangles, upload one texture |
 
+## Why this exists
+
+**AIs already know Tailwind.** An AI can write a game screen from memory, without a new API to learn (João, 2027-01-02). That is the main reason. The others support it:
+
+| Reason | Evidence |
+|---|---|
+| **An AI can correct its own mistake.** A wrong class stops the build with the file, the line and the nearest name | AC-6 of [PRD-037](../done/PRD-037-game-ui.md) |
+| **It looks like Tailwind without a browser**, on the web and native | 405 of 405 boxes of 10 screens are within 1 pixel of Tailwind in Chromium (PRD-037, AC-5) |
+| **It is cheap in a game.** A still screen uploads nothing | 0 bytes in 60 still frames (PRD-037, AC-8) |
+| **We found no other Blood project that does this.** `blood-tailwind` makes CSS, and `pkg/ui` has no Tailwind classes | The table under Context |
+
+A small test on 2027-01-02 supports the main reason: four models wrote seven game menus with Tailwind classes in `.uxml`, without our documentation. It also shows a limit. Five files used version 3 names, and the two of Opus 5.6 used version 4 names, which our build rejects today.
+
+"Blood has no UI toolkit" is not a reason, because `pkg/ui` exists.
+
 ## Context
 
 João, 2027-01-02: move the Tailwind port to its own package and repository, and use it in ThreeBlood too. "It should be a more complete solution." "Any architecture that would give any consumer as little work as possible, UI related."
@@ -138,7 +153,7 @@ Rules that keep the consumer's work small:
 #### Phase 3: Another renderer can use it
 **Status:** NOT STARTED
 **Files:** the new repository: one example, its test and the README
-**Implementation:** write a small example with its own draw function, and a README that starts with that example. The README says when `pkg/ui` or `blood-tailwind` is the better choice.
+**Implementation:** write a small example with its own draw function, and a README. The README opens with the reason, then shows the example: "**AIs already know Tailwind. Now they can build your game UI with it.** Write a screen with Tailwind classes, and get triangles for your own renderer. No browser and no CSS." After that it gives the supporting reasons of [Why this exists](#why-this-exists), each with its proof. It also says when `pkg/ui` or `blood-tailwind` is the better choice.
 - [ ] The example builds from a clean clone and passes its test — proof: the test command of the new repository — covers AC-3.
 
 ## Risks
