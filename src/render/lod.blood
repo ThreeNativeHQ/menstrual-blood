@@ -424,10 +424,10 @@ fn renderMeshLevels(c:Camera) {
             let r=Renderer { id:renderer }
             level=if plan.lodCount>1 { renderScriptLevel(c,r,plan) }
                 else if r.forceMeshLod()<0 { renderInnerLevel(view,GameObject { id:entry.object }.transform(),plan) } else { 0i32 }
-            // Two levels for a loaded character: 0 (the whole mesh) and 1. Each further level is one more geometry
-            // that its draws split into, and the stress frame is slower with all of them: main 0.861, two levels
-            // 0.860, all six 0.917 ms (evidence skinned042, 7 pairs).
-            if entry.skin && level>1 { level=1 }
+            // Levels 0 to 2 for a loaded character: each further level is one more geometry that its draws split
+            // into, and the stress frame is slower with all of them: main 0.861, levels 0 to 1 0.860, all six
+            // 0.917 ms (evidence skinned042, 7 pairs). A far character still draws under a third of its triangles.
+            if entry.skin && level>2 { level=2 }
         }
         if before==after && level==entry.level && plan.stamp==entry.stamp && node.1==entry.geometry {
             if rootAlive {
