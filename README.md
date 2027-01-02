@@ -161,8 +161,8 @@ You or your agent can make a complete game from the terminal:
 - **Input:** a test presses and releases keys and mouse buttons with `InputTestFixture`.
 - **Checks:** a test reads the state of the game with `Assertions.Assert`. A test without an assertion fails.
 - **Errors:** a logged error, an exception or a timeout also fails the test, and the command exits with 1.
-- **Pictures:** each failure saves a picture of its frame. `ScreenCapture.CaptureScreenshot` saves one at any moment.
-- **Same result each time:** each test runs in its own process, with fixed time steps and a fixed seed.
+- **Pictures:** after a failure, the command plays the test again and tries to save a picture of it. `ScreenCapture.CaptureScreenshot` saves one at any moment.
+- **Repeatable:** each test runs in its own process, with fixed time steps and a fixed seed.
 
 The tests are Blood files in `tests/`, and normal builds leave them out. The [guide](docs/guide.md#play-a-test) has a complete example.
 
