@@ -71,4 +71,4 @@ The folders: `performance/` has speed and threads, `unity-api/` has Unity names 
 | [048](done/PRD-048-app-settings.md) | Done · A game sets its name, id, version and icon, and the Application API returns them | 033, ThreeBlood 033 | Astra 6.3 medium |
 | [055](done/PRD-055-network-transport.md) | Done · A game plays online with the Unity Transport API, over UDP with a WebSocket fallback | ThreeBlood 042 | Opus 5.6 high |
 | [056](PRD-056-blood-physics.md) | Rejected · Physics in native builds runs in Blood | 023 | Sonnet 5.6 high |
-| [057](PRD-057-smaller-download.md) | The engine download is small, and each target arrives at its first use | 029, 033, 035 | DeepSeek V4.1 Flash max |
+| [057](tools/PRD-057-smaller-download.md) | The engine download is small, and each target arrives at its first use | 029, 033, 035 | DeepSeek V4.1 Flash max |

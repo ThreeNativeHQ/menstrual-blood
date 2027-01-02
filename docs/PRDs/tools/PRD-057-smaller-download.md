@@ -1,11 +1,11 @@
 # PRD-057 — The engine download is small, and each target arrives at its first use
 
-**Status:** IN PROGRESS — 2027-01-02: Phase 1 and Phase 2 are done; AC-1 to AC-5 are verified. Phase 3 waits for the new `linux-download` job; Phase 4 and AC-6 stay open.
+**Status:** IN PROGRESS — 2027-01-02: Phases 1-3 are done; AC-1 to AC-5 and AC-7 are verified. Phase 4 and AC-6 are Deferred (coordinator, D40, 2027-01-02): it ships nothing and João decides.
 **Priority:** P2 — each Linux user downloads the Windows and Android files, also when they build only for Linux or the web (AC-1).
 **Complexity:** 4 (MEDIUM)
 **Owner:** João
 **Depends on:** PRD-029, PRD-033, PRD-035
-**Lane:** DeepSeek V4.1 Flash max. Follow the [lane rules](../releases/v1.0.0.md#lane-rules).
+**Lane:** DeepSeek V4.1 Flash max. Follow the [lane rules](../../releases/v1.0.0.md#lane-rules).
 
 ## Context
 
@@ -101,8 +101,8 @@ A fork can thus help Linux builds first. The web still needs clang, so a user wh
 - [x] AC-3 [local]: After `engine setup windows` and `engine setup android`, the sample game builds for both. Without the pack, each build stops and names the setup command. — proof: `node test/cli.mjs export` — Evidence: 2027-01-02, `node test/cli.mjs export` exit 0 on the Debian laptop; a clean Debian 12 container refuses Windows and Android without packs and names `engine setup`, then both setup commands get their packs and build offline.
 - [x] AC-4 [local]: A pack with a wrong SHA-256 and an interrupted download install nothing, and the next setup works. — proof: `node test/cli.mjs export` — Evidence: 2027-01-02, the same export run: a wrong compiler SHA-256 fails with `wrong SHA-256` and leaves no toolchain, web files or pack state except the empty lock files; an interrupted compiler download leaves no toolchain or pack state except the empty lock files; two concurrent setups succeed and each pack is requested once.
 - [x] AC-5 [local]: The start archive and each pack have the license of each part that they ship. — proof: `node test/cli.mjs package` — Evidence: 2027-01-02, `node test/cli.mjs package` exit 0 on the Debian laptop; every license file named by the test is present and non-empty in the start archive and in each of the five packs, and `mac-download` passed the Mac license check in platforms run 53243690113.
-- [ ] AC-6 [local]: The size of `clang-23` and `lld` with three processor families is measured, and a web, Linux, Windows and Android build passes with them. João's decision is recorded here. — proof: the sizes and the build results in this file — Evidence: pending; Phase 4 is out of scope for this lane.
-- [ ] AC-7 [shared]: CI fails when a download is over its budget or when the start archive has a file of another target. — proof: the job `linux-download` passes, and `node test/cli.mjs package-budget` fails a file that is 1 byte over and a start archive with a `.dll` — Evidence: 2027-01-02, `node test/cli.mjs package-budget` exit 0 on the desktop. `linux-download` is not green yet: run 53243690113 failed on missing X11/Wayland headers (fixed in c5129ea), run 53252150352 failed on the `/home/runner` folder check for the official `clang-23` and `lld` binaries (test fixed in the last commit). CI stays open.
+- [ ] AC-6 [local]: The size of `clang-23` and `lld` with three processor families is measured, and a web, Linux, Windows and Android build passes with them. João's decision is recorded here. — proof: the sizes and the build results in this file — Evidence: Deferred (coordinator, D40, 2027-01-02): it ships nothing and João decides.
+- [x] AC-7 [shared]: CI fails when a download is over its budget or when the start archive has a file of another target. — proof: the job `linux-download` passes, and `node test/cli.mjs package-budget` fails a file that is 1 byte over and a start archive with a `.dll` — Evidence: 2027-01-02, `node test/cli.mjs package-budget` exit 0 on the desktop; platforms run 53294908646 passed 10/10 on 9070fc6, including `linux-download` and `mac-download`.
 
 ## Integration Ledger
 
@@ -132,16 +132,16 @@ A fork can thus help Linux builds first. The web still needs clang, so a user wh
 
 #### Phase 3: The size budget in CI
 
-**Status:** IN PROGRESS — `package-budget` passes; the new `linux-download` job is not green yet (see AC-7).
+**Status:** DONE — 2027-01-02: platforms run 53294908646 passed 10/10 on 9070fc6, including `linux-download` and `mac-download`.
 **Files:** tools/package-budget, tools/package, tools/package-mac, test/cli.mjs, .github/workflows/platforms.yml
 **Implementation:** Write the two failing cases first. Then replace the limit of 250 MB, and add the job.
 
-- [ ] A download over its budget stops the package and CI. — proof: `node test/cli.mjs package-budget` and the job `linux-download` — covers AC-7.
+- [x] A download over its budget stops the package and CI. — proof: `node test/cli.mjs package-budget` and the job `linux-download` — covers AC-7. Evidence: platforms run 53294908646 passed 10/10 on 9070fc6.
 
 #### Phase 4: Measure a smaller compiler
 
-**Status:** NOT STARTED
+**Status:** Deferred (coordinator, D40, 2027-01-02) — it ships nothing and João decides.
 **Files:** this PRD
 **Implementation:** Build LLVM 23.1.7 on the Debian laptop with the targets `X86;AArch64;WebAssembly`, first as two programs and then as one. Check first that no game build gives clang a C file. Compare the sizes with the same `xz -6`. Ship nothing in this phase.
 
-- [ ] The sizes and João's decision are in this file. — covers AC-6.
+- [ ] The sizes and João's decision are in this file. — covers AC-6. Deferred (coordinator, D40, 2027-01-02): it ships nothing and João decides.

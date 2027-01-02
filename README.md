@@ -36,7 +36,7 @@ You write scripts in [Blood](https://github.com/anomalyco/blood), and one source
 
 ## Quick start
 
-You need Linux x86-64 (Debian 12, Ubuntu 22.04 or newer) and a graphics card with Vulkan. The first download is about 26 MB.
+You need Linux x86-64 (Debian 12, Ubuntu 22.04 or newer) and a graphics card with Vulkan. The download is about 200 MB. From version 0.2.0 the first download is about 26 MB.
 
 ```sh
 curl -fsSL https://github.com/ThreeNativeHQ/bloodvolt/releases/latest/download/install.sh | sh
