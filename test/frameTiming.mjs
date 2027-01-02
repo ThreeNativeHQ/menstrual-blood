@@ -27,7 +27,7 @@ import { hook, ready } from './reference/gpu.mjs'
 // The invisible display of this PC, or Xvfb where it is missing.
 const hidden = (process.env.PATH ?? '').split(':').some(dir => existsSync(join(dir, 'hidden-display')))
 const golden = JSON.parse(readFileSync('test/golden/frameTiming/values.json'))
-// One state slot, the number of this PRD (ROADMAP.md, lane rule 10): the next number is the slot of the next PRD.
+// One state slot, the number of this PRD (docs/releases/v1.0.0.md, lane rule 10): the next number is the slot of the next PRD.
 const source = readFileSync('src/render/frameTiming.blood', 'utf8')
 assert.match(source, /const FRAME_TIMING_SLOT: u64 = 45\n/)
 assert.deepEqual(source.match(/setStateRoot\(\w+/g), ['setStateRoot(FRAME_TIMING_SLOT'], 'frame timing takes one state slot')

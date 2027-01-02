@@ -46,7 +46,7 @@ node tools/api-status.mjs --check
 node test/scripts.mjs
 ```
 
-`test/` has one test for each area. The [gates](ROADMAP.md#gates) give the limits. To write new results, use `tools/oracle/run <cases> <out>` with an installed Editor.
+`test/` has one test for each area. The [gates](docs/releases/v1.0.0.md#gates) give the limits. To write new results, use `tools/oracle/run <cases> <out>` with an installed Editor.
 
 On GitHub, and here without Unity, `tools/ci` runs the tests in parts:
 
@@ -63,7 +63,7 @@ tools/ci speed        # the counts of the smoke scene, and this commit against t
 3. Run the tests of the area that you changed.
 4. Open a pull request that says what changes for a user and which tests you ran. CI runs the rest.
 
-The [roadmap](ROADMAP.md) has the order of the work, and the [PRD index](docs/PRDs/README.md) has the plan of each part.
+The [roadmap](docs/releases/v1.0.0.md) has the order of the work, and the [PRD index](docs/PRDs/README.md) has the plan of each part.
 
 ## Build the download
 

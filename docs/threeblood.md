@@ -53,10 +53,11 @@ The same rule holds inside `object3D()`: a child at Unity local `(1, 2, 3)` is a
 - The engine writes the place and the visibility of those objects. Move the Unity object, not the ThreeBlood one.
 - You own what you make. `Destroy(gameObject)` takes its `object3D()` and your children of it off the screen. It does not dispose your children: in `OnDestroy`, call `removeFromParent()` and then `dispose()` on a child that you do not use again.
 - A handle from a destroyed object draws nothing.
+- A node that you find by a search of the scene belongs to the engine. `Destroy` ends it, so do not keep its handle. Your own children of it stay yours.
 - An object that you take with `renderer.object3D()` has no automatic levels of detail: it draws the whole mesh. The levels of `SetLods` stay, so its geometry can be a level.
 - Each level of a mesh has one reduced geometry, and it stays with the mesh. An edit of the mesh writes into it. As with `mesh.geometry()`, read its attributes again after an edit, because it can get new ones.
 - A mesh that has no object keeps its reduced geometries on the CPU, as it keeps its full data: for a ball of 561 vertices with three `SetLods` levels, 21,208 bytes of levels beside 85,336 bytes of the mesh.
-- A draw range of the game on `mesh.geometry()` of a model with levels of the engine (start not 0 or a finite count): such a model draws that range alone, and its levels come back when the range is the whole geometry again. With more than 256 tracked objects a change can show up to 3 frames late.
+- `mesh.geometry()` of a loaded model ends its automatic levels for all objects with that mesh, because a game can change it. Edit vertices only through this handle: an edit through a node (`renderer.object3D()`, `ThreeBlood.scene()`) or on a mesh with `SetLods` does not reach the reduced geometries.
 - `Instantiate` does not copy your children of `object3D()`.
 
 ## Limits
@@ -67,7 +68,7 @@ The same rule holds inside `object3D()`: a child at Unity local `(1, 2, 3)` is a
 - **3D textures and texture arrays have no `texture()` yet.**
 - **`Mesh.fromGeometry` has no Unity data.** `vertexCount` is 0 and a `MeshCollider` is empty. The geometry is in ThreeBlood space.
 - **A change of a Unity mesh writes `mesh.geometry()` again.** Your edits of that channel are lost.
-- **A Renderer gets a new object when its mesh changes.** Your children move to the new one. Keep the Renderer, not the handle.
+- **A Renderer keeps its object when its mesh changes.** Your children and the handle stay on it.
 - **Unity lights light ThreeBlood materials only when they cast shadows.** Add a ThreeBlood light, or use a material that needs none.
 - **Do not add children to a light node.** A Directional light node is not at the place of its Transform.
 - **`renderer.enabled` and `layer` do not change `gameObject.object3D()`.**

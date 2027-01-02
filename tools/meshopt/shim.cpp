@@ -6,8 +6,12 @@ extern "C" void* malloc(size_t);
 extern "C" void free(void*);
 // meshoptimizer allocates with operator new. The Blood runtime supplies malloc, so no C++ library is linked.
 // Weak: tools/recast defines operator delete too, and one build links both libraries.
+// Windows: msvcrt supplies operator new and delete, and tools/yoga/bridge.cpp has weak ones too. Two weak
+// definitions (this file and bridge.cpp) fail the Windows linker.
+#ifndef _WIN32
 __attribute__((weak)) void* operator new(size_t n) { return malloc(n); }
 __attribute__((weak)) void operator delete(void* p) noexcept { free(p); }
+#endif
 // Blood passes addresses and counts as 64-bit integers.
 extern "C" void meshopt_cache(uint64_t indices, uint64_t count, uint64_t vertices) {
     unsigned* p = reinterpret_cast<unsigned*>(static_cast<uintptr_t>(indices));

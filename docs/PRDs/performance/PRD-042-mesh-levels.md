@@ -1,11 +1,12 @@
 # PRD-042 — Imported models draw fewer triangles when they are small on the screen
 
 **Status:** IN PROGRESS — phase 1 done 2026-12-31: the ceiling is measured (scene A far saves 42.3% GPU, all-quarter limit 58.5%; stress quarter characters save 22.9% GPU and its frame stays main-thread bound).
+**Release:** [v0.2.0](../../releases/v0.2.0.md)
 **Priority:** P2 — each imported model draws all its triangles at each distance (AC-1, AC-5).
 **Complexity:** 5 (MEDIUM)
 **Owner:** João
 **Depends on:** PRD-034 (branch `prd-034-compressed-models`), which changes `src/assets/prefab.blood` too
-**Lane:** branch `mesh-levels`. Follow the [lane rules](../../ROADMAP.md#lane-rules).
+**Lane:** branch `mesh-levels`. Follow the [lane rules](../../releases/v1.0.0.md#lane-rules).
 
 ## Context
 
@@ -18,10 +19,10 @@ Read in the code on 2026-12-31, not yet run:
 | The engine selects a level of a `Mesh` that has levels (`SetLods`), for a `MeshFilter` with one submesh. No import step makes levels | `src/render/lod.blood:178` |
 | That code copies the whole geometry for each `MeshFilter`. ThreeBlood keeps vertices for each geometry and joins draws of equal geometry. So 500 copies of a model with levels keep 500 vertex copies and do not join | `src/render/lod.blood:212`, `src/render/cache.blood` of ThreeBlood |
 | meshoptimizer 1.3 (MIT) is pinned and linked here for `Mesh.Optimize`. It has `meshopt_simplifyWithAttributes`, which this build does not compile yet | `tools/meshopt/build` |
-| ThreeBlood has levels for shadow maps only. They cut the GPU time of the stress scene by 31% | [learnings](../performance/learnings.md) |
-| The two character meshes of the stress scene have 5,732 and 8,012 triangles. 120 characters are about 1.6 million triangles in the color pass | [learnings](../performance/learnings.md) |
+| ThreeBlood has levels for shadow maps only. They cut the GPU time of the stress scene by 31% | [learnings](../../performance/learnings.md) |
+| The two character meshes of the stress scene have 5,732 and 8,012 triangles. 120 characters are about 1.6 million triangles in the color pass | [learnings](../../performance/learnings.md) |
 
-Measured on 2026-12-31 (phase 1, 500 copies of a 19,949-triangle model, cases 14 and 15): the copy per `MeshFilter` is real. `SetLods` gives 501 geometries against 2 for the shared mesh, 500 draws against 1 instanced draw, main thread 16.5 ms against 0.097 ms (spread 19% and 16%) and GPU 5.40 ms against 1.58 ms (GPU spread 39.8%, not decided). See [learnings](../performance/learnings.md).
+Measured on 2026-12-31 (phase 1, 500 copies of a 19,949-triangle model, cases 14 and 15): the copy per `MeshFilter` is real. `SetLods` gives 501 geometries against 2 for the shared mesh, 500 draws against 1 instanced draw, main thread 16.5 ms against 0.097 ms (spread 19% and 16%) and GPU 5.40 ms against 1.58 ms (GPU spread 39.8%, not decided). See [learnings](../../performance/learnings.md).
 
 How others do it:
 
@@ -143,7 +144,7 @@ The parts are in the code. The plan list is not: it gives 0.004 ms alone and not
 
 #### Phase 1: The gain is real
 
-**Status:** DONE — 2026-12-31. Numbers in [learnings](../performance/learnings.md), pictures and commands in the lane's evidence.
+**Status:** DONE — 2026-12-31. Numbers in [learnings](../../performance/learnings.md), pictures and commands in the lane's evidence.
 **Files:** bench/cases/, docs/performance/learnings.md
 **Implementation:** Before the engine work, make the scene of AC-5 and draw it, and the stress scene, with meshes of a quarter of the triangles. This is the most that levels can give. If the scene of AC-5 gains less than 25% of its GPU time, stop, write the numbers down and ask João.
 

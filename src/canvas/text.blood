@@ -767,6 +767,30 @@ fn textTouch(t:TextMesh) {
     textSave(t,d)
     canvasTouched()
 }
+// The mesh and the text of a TextMesh go with it.
+fn textDrop(at:u64) {
+    let d=std.web.load<TextData>(at)
+    if d.mesh!=0 { meshState(d.mesh).free() }
+}
+fn textRowClone(from:u64,to:u64) { std.web.store<TextData>(to,std.web.load<TextData>(from)) }
+fn textRemoved(id:u64) {
+    canvasState().edit { s =>
+        for i:u64 in 0..s.texts.len() {
+            if s.texts[i].id!=id { continue }
+            s.texts[i]=s.texts[s.texts.len()-1].clone()
+            s.texts.truncate(s.texts.len()-1)
+            break
+        }
+    }
+}
+// A copy has the text of the original and a mesh of its own: a change rewrites the mesh in place.
+fn textCloned(source:u64,copy:u64) {
+    textSet(copy,textOf(source))
+    let d=textData(TextMesh { id:copy })
+    d.mesh=0
+    d.dirty=true
+    textSave(TextMesh { id:copy },d)
+}
 pub fn TextMesh.text(t:TextMesh) -> str { textOf(t.id) }
 pub fn TextMesh.setText(t:TextMesh,value:str) {
     textSet(t.id,value)

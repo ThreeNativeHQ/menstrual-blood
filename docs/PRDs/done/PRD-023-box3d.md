@@ -8,7 +8,7 @@
 **Owner:** João
 **Depends on:** PRD-010
 **Replaces:** the open part of [PRD-022](PRD-022-physics-speed.md)
-**Lane:** Astra 6.3 medium. Follow the [lane rules](../../../ROADMAP.md#lane-rules).
+**Lane:** Astra 6.3 medium. Follow the [lane rules](../../releases/v1.0.0.md#lane-rules).
 
 ## Context
 

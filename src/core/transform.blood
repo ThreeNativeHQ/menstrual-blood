@@ -6,6 +6,10 @@ namespace UnityEngine
     anchor:Option<three.Object3D> = .None
     instance:Option<Instance> = .None
     rendererEnabled:bool=true
+    // An imported rig has a tree under its node: the nodes as the engine made them (a Vec<three.Object3D>).
+    made:u64=0
+    // Its renderer is gone: the node waits for a new one, and a copy of the object takes none.
+    gone:bool=false
     capacity:i32=1
     // Instancing: in `recheck`, hidden but able to join, and node in the hands of the game.
     queued:bool=false

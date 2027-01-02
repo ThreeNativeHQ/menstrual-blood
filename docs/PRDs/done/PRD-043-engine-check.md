@@ -5,7 +5,7 @@
 **Complexity:** 2 (LOW)
 **Owner:** João
 **Depends on:** PRD-036 (branch `project-scaffold`), which changes `tools/cli/engine` too
-**Lane:** branch `fast-check`, DeepSeek V4.1 Flash max. Follow the [lane rules](../../../ROADMAP.md#lane-rules).
+**Lane:** branch `fast-check`, DeepSeek V4.1 Flash max. Follow the [lane rules](../../releases/v1.0.0.md#lane-rules).
 
 ## Context
 

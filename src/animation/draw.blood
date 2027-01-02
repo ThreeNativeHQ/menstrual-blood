@@ -4,7 +4,10 @@ fn skinMaterial(r:Renderer,m:Material,order:i32) {
     SkinnedMeshRenderer { id:r.id }.record().edit { d =>
         d.effective=m
         if d.body is .Some(body) {
+            // A skin has a material list of its own: free the one that this replaces.
+            let old=body.material()
             body.setMaterial(skinMaterials(r.binding(),m))
+            if old!=body.material() { renderListFree(old) }
             body.setRenderOrder(renderOrder(m,order))
         }
     }
@@ -86,7 +89,7 @@ fn skinFrame() {
                 let origin=part.transform().worldToLocalMatrix()
                 for j:u64 in 0..d.joints.len() {
                     let bone=if d.bones[j].id==0 { d.rootBone } else { d.bones[j] }
-                    if bone.id!=0 { d.joints[j].setMatrixWorld(skinMirror(Matrix4x4.op_Multiply(origin,bone.localToWorldMatrix()))) }
+                    if alive(bone.id) { d.joints[j].setMatrixWorld(skinMirror(Matrix4x4.op_Multiply(origin,bone.localToWorldMatrix()))) }
                 }
                 if !d.morphDirty { return }
                 d.morphDirty=false

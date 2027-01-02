@@ -1,11 +1,12 @@
 # PRD-052 — Game tests that catch more, and a stats line with draw calls
 
 **Status:** NOT STARTED
+**Release:** [v0.3.0](../../releases/v0.3.0.md)
 **Priority:** P2 — a test that proves nothing still passes (AC-2), and a wrong picture passes too (AC-3).
 **Complexity:** 3 (LOW)
 **Owner:** João
-**Depends on:** [PRD-040](done/PRD-040-engine-test.md) and [PRD-045](done/PRD-045-frame-timing.md), both done. Start after the seven open pull requests of 2027-01-01 are merged.
-**Lane:** Sonnet 5.6 high. Follow the [lane rules](../../ROADMAP.md#lane-rules).
+**Depends on:** [PRD-040](../done/PRD-040-engine-test.md) and [PRD-045](../done/PRD-045-frame-timing.md), both done. Start after the seven open pull requests of 2027-01-01 are merged.
+**Lane:** Sonnet 5.6 high. Follow the [lane rules](../../releases/v1.0.0.md#lane-rules).
 
 ## Context
 

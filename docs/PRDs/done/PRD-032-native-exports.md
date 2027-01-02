@@ -7,7 +7,7 @@
 **Complexity:** 8 (HIGH)
 **Owner:** João
 **Depends on:** ThreeBlood PRD-007 (merged as 3e41b21) and PRD-028 (two threads, merged as 9acfb8e)
-**Lane:** branch `native-exports`. Follow the [lane rules](../../../ROADMAP.md#lane-rules).
+**Lane:** branch `native-exports`. Follow the [lane rules](../../releases/v1.0.0.md#lane-rules).
 
 ## Context
 

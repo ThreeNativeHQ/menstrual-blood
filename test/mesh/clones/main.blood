@@ -35,7 +35,7 @@ fn Driver.Update(mut this: Driver) {
         copy.transform.position = Vector3.new(1, -0.9f32, 5)
         Debug.Log("character clone made")
     }
-    // Each character has one entry: its skinned mesh has levels.
+    // Each character has two entries: its two skinned meshes have levels.
     if Time.frameCount == 12 { Debug.Log("tracked ${UnityEngine.renderTrackedFilters()}") }
     if Time.frameCount == 15 {
         let item = GameObject.new("sprite")

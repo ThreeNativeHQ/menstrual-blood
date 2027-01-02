@@ -5,7 +5,7 @@
 **Complexity:** 4 (MEDIUM)
 **Owner:** João
 **Depends on:** [PRD-033](PRD-033-export-from-the-download.md), PRD-033 of ThreeBlood and the ThreeBlood release that contains it
-**Lane:** branch `app-settings`. Follow the [lane rules](../../../ROADMAP.md#lane-rules).
+**Lane:** branch `app-settings`. Follow the [lane rules](../../releases/v1.0.0.md#lane-rules).
 
 ## Context
 

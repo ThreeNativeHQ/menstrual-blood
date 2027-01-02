@@ -5,7 +5,7 @@
 **Complexity:** 4 (MEDIUM)
 **Owner:** João
 **Depends on:** [PRD-032](PRD-032-native-exports.md), ThreeBlood 1.5.2
-**Lane:** branch `export-download`. Follow the [lane rules](../../../ROADMAP.md#lane-rules).
+**Lane:** branch `export-download`. Follow the [lane rules](../../releases/v1.0.0.md#lane-rules).
 
 ## Context
 

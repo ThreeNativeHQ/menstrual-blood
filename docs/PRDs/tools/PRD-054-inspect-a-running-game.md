@@ -1,11 +1,12 @@
 # PRD-054 — Agents read and change a running game
 
 **Status:** NOT STARTED
+**Release:** [v0.4.0](../../releases/v0.4.0.md)
 **Priority:** P2 — an agent sees only the picture and the log of a running game, so it must add log lines and build again to read one value (AC-1, AC-2).
 **Complexity:** 7 (HIGH)
 **Owner:** João
 **Depends on:** PRD-015 and PRD-040, both done. It is independent of PRD-052 and PRD-053.
-**Lane:** Opus 5.6 high. Follow the [lane rules](../../ROADMAP.md#lane-rules).
+**Lane:** Opus 5.6 high. Follow the [lane rules](../../releases/v1.0.0.md#lane-rules).
 
 ## Context
 

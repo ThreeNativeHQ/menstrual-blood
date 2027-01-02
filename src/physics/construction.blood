@@ -33,7 +33,8 @@ fn physicsCloneFixture(from:u64,to:u64) {
         let i=std.web.load<u64>(from)
         let j=std.web.load<u64>(to)
         let id=w.fixtures[j].id
-        w.fixtures[j]=PhysicsFixture {id,body:0,active:false,..w.fixtures[i]}
+        // The copy shares the material; Collider.material then makes an instance of its own.
+        w.fixtures[j]=PhysicsFixture {id,body:0,active:false,privateMaterial:false,..w.fixtures[i]}
         physicsReshape(mut w,id)
     }
 }

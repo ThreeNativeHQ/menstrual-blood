@@ -1,11 +1,12 @@
 # PRD-053 — Record a game session and play it again
 
 **Status:** NOT STARTED
+**Release:** [v0.4.0](../../releases/v0.4.0.md)
 **Priority:** P2 — a bug that a player finds by hand cannot be repeated today (AC-1, AC-3).
 **Complexity:** 7 (HIGH)
 **Owner:** João
 **Depends on:** [PRD-052](PRD-052-stricter-game-tests.md) for the state hash and the long repeat test. Pull request 17 changes `src/input/input.blood` and must be merged first.
-**Lane:** Opus 5.6 high. Follow the [lane rules](../../ROADMAP.md#lane-rules).
+**Lane:** Opus 5.6 high. Follow the [lane rules](../../releases/v1.0.0.md#lane-rules).
 
 ## Context
 
@@ -17,7 +18,7 @@ Read in the code on 2027-01-01:
 | Keys, pointer, touch, wheel, gamepad and focus arrive as host records in one list, which `inputFrame` reads | `src/input/input.blood:277` |
 | `Random` starts from seed 0 in each run. ThreeBlood gets its own seed from the host: `STRESS_SEED`, or a new one | `src/math/random.blood`, `host/blood/main.blood:75` of ThreeBlood |
 | `Time.realtimeSinceStartup` reads the system clock inside a frame on Linux | `src/scripting/time.blood:72` |
-| Ten runs of a test with physics and a key ended with equal positions, bit for bit | [PRD-040](done/PRD-040-engine-test.md), AC-4 |
+| Ten runs of a test with physics and a key ended with equal positions, bit for bit | [PRD-040](../done/PRD-040-engine-test.md), AC-4 |
 | `engine test` plays scripted keys again for its pictures. It cannot play what a person did | `tools/cli/test` |
 
 So a session is a small set of inputs: the start values, and for each frame its time and its host records.

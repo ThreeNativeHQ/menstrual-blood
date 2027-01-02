@@ -1,11 +1,12 @@
 # PRD-049 — A game loads an asset when it needs it, and frees it after that
 
 **Status:** NOT STARTED
+**Release:** [v0.3.0](../../releases/v0.3.0.md)
 **Priority:** P1 — each file must arrive before the game starts and then stays in memory (AC-1, AC-3). World streaming (PRD-051) needs this first.
 **Complexity:** 6 (MEDIUM)
 **Owner:** João
 **Depends on:** PRD-015, and ThreeBlood PRD-040 for smooth frames on native targets
-**Lane:** Sonnet 5.6 high. Follow the [lane rules](../../ROADMAP.md#lane-rules).
+**Lane:** Sonnet 5.6 high. Follow the [lane rules](../../releases/v1.0.0.md#lane-rules).
 
 ## Context
 

@@ -5,7 +5,7 @@
 **Complexity:** 7 (HIGH)
 **Owner:** João
 **Depends on:** PRD-016, PRD-012, PRD-032. PRD-036 merges first, because it edits `tools/workspace` too. PRD-035 follows Phase 1, because its Mac download must include Yoga
-**Lane:** Opus 5.6 high, branch `game-ui`. Follow the [lane rules](../../../ROADMAP.md#lane-rules).
+**Lane:** Opus 5.6 high, branch `game-ui`. Follow the [lane rules](../../releases/v1.0.0.md#lane-rules).
 
 ## Context
 
@@ -52,7 +52,7 @@ Checked on 2026-12-31:
 ## Non-Goals
 
 - `PanelSettings` and `ProgressBar`.
-- Text input with the phone keyboard ([PRD-039](../PRD-039-touch-controls.md)).
+- Text input with the phone keyboard ([PRD-039](../unity-api/PRD-039-touch-controls.md)).
 - USS files, CSS grid, transitions, drag and drop.
 - UI in the 3D world.
 - uGUI and IMGUI.

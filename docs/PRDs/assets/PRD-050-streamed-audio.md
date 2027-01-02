@@ -1,11 +1,12 @@
 # PRD-050 — A music clip set to Streaming plays without a full decode
 
 **Status:** NOT STARTED
+**Release:** [v0.3.0](../../releases/v0.3.0.md)
 **Priority:** P2 — a clip always reports `DecompressOnLoad` and holds all its samples (AC-1, AC-2).
 **Complexity:** 3 (LOW)
 **Owner:** João
 **Depends on:** PRD-013, PRD-015, and a ThreeBlood release with its PRD-041
-**Lane:** Sonnet 5.6 high. Follow the [lane rules](../../ROADMAP.md#lane-rules).
+**Lane:** Sonnet 5.6 high. Follow the [lane rules](../../releases/v1.0.0.md#lane-rules).
 
 ## Context
 

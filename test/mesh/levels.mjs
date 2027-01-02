@@ -434,7 +434,8 @@ export async function clones() {
             const text = await page.locator('p').textContent()
             console.log(`clones: ${drawn.join(', ')} triangles, logs: ${logs.join(', ')}, error text: '${text}'`)
             assert.equal(text, '')
-            assert.deepEqual(logs, ['character clone made', 'tracked 2', 'sprite clone made', 'tracked 4', 'tracked 2', 'levels pass done'])
+            // Two entries for each character: the two skinned meshes of the model have levels.
+            assert.deepEqual(logs, ['character clone made', 'tracked 4', 'sprite clone made', 'tracked 6', 'tracked 4', 'levels pass done'])
             // The clone of a loaded character draws nothing, before PRD-042 too: this part only checks that the app goes on.
             assert.ok(drawn[1] > drawn[0] && drawn[3] >= drawn[2] + 4, `the character, then the sprite and its clone: ${drawn.join(', ')}`)
             assert.deepEqual(await page.evaluate(() => window.gpu.errors.slice(0, 3)), [])

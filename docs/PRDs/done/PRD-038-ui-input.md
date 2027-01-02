@@ -5,7 +5,7 @@
 **Complexity:** 7 (HIGH)
 **Owner:** João
 **Depends on:** [PRD-037](PRD-037-game-ui.md)
-**Lane:** Opus 5.6 high, branch `game-ui-input`. Follow the [lane rules](../../../ROADMAP.md#lane-rules).
+**Lane:** Opus 5.6 high, branch `game-ui-input`. Follow the [lane rules](../../releases/v1.0.0.md#lane-rules).
 
 ## Context
 
@@ -54,7 +54,7 @@ See [PRD-037](PRD-037-game-ui.md#non-goals).
 - 2026-12-31 (João): a `UIDocument` works without `PanelSettings`. In Unity it shows nothing. There is no editor here to make that asset.
 - 2026-12-31 (João): it must work on Linux, Windows, macOS, iPhone and Android. The `platforms` workflow is the proof for macOS and iOS.
 - 2026-12-31 (judge, Opus 5.6 high): approved with changes. This text has the changes.
-- 2026-12-31 (João): hold-to-move buttons with two fingers are in AC-2. Gestures, the text field, the joystick and vibration are in [PRD-039](../PRD-039-touch-controls.md).
+- 2026-12-31 (João): hold-to-move buttons with two fingers are in AC-2. Gestures, the text field, the joystick and vibration are in [PRD-039](../unity-api/PRD-039-touch-controls.md).
 - 2026-12-31 (João): the `AGENTS.md` of a new game gets one line that points to `docs/ui.md`. PRD-036 merges first. The session of PRD-036 named the places: the guide list in `tools/cli/engine`, `! -name ui.md` in `tools/package`, the `TextMesh` line of `tools/cli/AGENTS.md` (under 60 lines), and the two guide checks in `test/cli.mjs`.
 
 - 2027-01-01 (agent): the engine accepts `PanelSettings`, `element.schedule`, `ContainsPoint` and `RegisterCallback<E, A>(this.Method, value)`. All five menus of AC-7 used `PanelSettings` from memory, and it stopped each build. A document without it works as before. The sizes of its three scale modes equal Unity (`node test/ui-input.mjs panel schedule`, Unity side in `test/ui-input/panel`).

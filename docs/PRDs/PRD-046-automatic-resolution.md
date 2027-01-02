@@ -5,7 +5,7 @@
 **Complexity:** 7 (HIGH)
 **Owner:** João
 **Depends on:** PRD-045
-**Lane:** branch `automatic-resolution`, Opus 5.6 high: it changes the path of each camera to the screen. Follow the [lane rules](../../ROADMAP.md#lane-rules).
+**Lane:** branch `automatic-resolution`, Opus 5.6 high: it changes the path of each camera to the screen. Follow the [lane rules](../releases/v1.0.0.md#lane-rules).
 
 ## Context
 

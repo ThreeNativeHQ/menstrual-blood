@@ -7,7 +7,7 @@
 **Complexity:** 5 (MEDIUM)
 **Owner:** João
 **Depends on:** None
-**Lane:** DeepSeek V4.1 Flash max. Follow the [lane rules](../../../ROADMAP.md#lane-rules).
+**Lane:** DeepSeek V4.1 Flash max. Follow the [lane rules](../../releases/v1.0.0.md#lane-rules).
 
 ## Context
 

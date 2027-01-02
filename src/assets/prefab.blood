@@ -4,7 +4,6 @@
 // A model with skins or clips is a rig: GameObject.ImportRig of PRD-011 makes its Animator and SkinnedMeshRenderers.
 namespace UnityEngine
 
-struct assetsRigAsset { id:u64=0, model:three.GLTF }
 struct assetsShared { geometries:Vec<three.BufferGeometry> = [], meshes:Vec<Mesh> = [], sources:Vec<three.Material> = [], materials:Vec<Material> = [] }
 
 // The Standard shader of a loaded model multiplies its color with this attribute. Mesh.colors of a script does not tint.
@@ -114,47 +113,8 @@ fn assetsRigPrefab(model:three.GLTF,name:str) -> u64 {
     g.SetActive(false)
     // An asset stays when a scene is unloaded.
     Object.DontDestroyOnLoad(Object { id:g.id })
-    assetState().edit { s => s.rigs.push(assetsRigAsset { id:g.id,model:model.clone() }) }
+    assetState().edit { s => s.prefabs.push(g.id) }
     g.id
-}
-// Object.Instantiate copies no skeleton. A clone of a rig prefab imports again, for a skeleton and a clock of its own.
-pub fn assetsRigClone(source:u64) -> u64 {
-    if (assetState().edit { s => s.rigs.len()==0 }) { return 0 }
-    let found=assetState().edit { s =>
-        let model:Option<three.GLTF> = .None
-        for rig in s.rigs { if rig.id==source { model=.Some(rig.model) } }
-        model
-    }
-    let model=found ?? return 0
-    let from=(GameObject { id:source }).transform()
-    let name=Object { id:source }.name()
-    let g=assetsRig(model,"$name(Clone)")
-    let t=g.transform()
-    t.SetLocalPositionAndRotation(from.localPosition(),from.localRotation())
-    t.setLocalScale(from.localScale())
-    assetsRigShare(from,t)
-    g.id
-}
-// As in Unity, the clone shares the meshes and materials of its prefab, at every depth: the meshes of a rig hang
-// under the bones. A child with a SkinnedMeshRenderer draws the buffers of the loader: the Mesh is what a script reads.
-fn assetsRigShare(from:Transform,to:Transform) {
-    // A script that read the bones of the prefab gave it objects that this clone does not have yet.
-    for i:i32 in 0..Mathf.Min__Int32_Int32(from.childCount(),to.childCount()) {
-        let fromChild=from.GetChild(i)
-        let toChild=to.GetChild(i)
-        let a=fromChild.gameObject()
-        let b=toChild.gameObject()
-        let original=SkinnedMeshRenderer { id:a.GetComponent(87).id }
-        if original.id!=0 {
-            let copy=SkinnedMeshRenderer { id:b.GetComponent(87).id }
-            copy.record().edit { d => d.sharedMesh=original.sharedMesh() }
-            (Renderer { id:copy.id }).setSharedMaterial((Renderer { id:original.id }).sharedMaterial())
-        } else {
-            let mesh=Renderer { id:a.GetComponent(72).id }
-            if mesh.id!=0 { (Renderer { id:b.GetComponent(72).id }).setSharedMaterial(mesh.sharedMaterial()) }
-        }
-        assetsRigShare(fromChild,toChild)
-    }
 }
 // The GameObject of the prefab, 0 when the file is not a model that the loader reads.
 fn assetsPrefab(data:[u8],name:str) -> u64 {
@@ -184,12 +144,11 @@ fn assetsPrefab(data:[u8],name:str) -> u64 {
 }
 // Whether the object is a part of a prefab of Resources. A prefab is not in the scene.
 fn assetsIsTemplate(object:u64) -> bool {
-    if (assetState().edit { s => s.prefabs.len()==0 && s.rigs.len()==0 }) { return false }
+    if (assetState().edit { s => s.prefabs.len()==0 }) { return false }
     let root=(GameObject { id:object }).transform().root().gameObject().id
     assetState().edit { s =>
         let found=false
         for id in s.prefabs { if id==root { found=true } }
-        for rig in s.rigs { if rig.id==root { found=true } }
         found
     }
 }

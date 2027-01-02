@@ -66,6 +66,20 @@ pub fn ReflectionProbe.setIntensity(h:ReflectionProbe,value:f32) { let r=h.read(
 pub fn ReflectionProbe.maxBakedCubemapResolution() -> i32 { 2048 }
 pub fn ReflectionProbe.minBakedCubemapResolution() -> i32 { 16 }
 pub fn ReflectionProbe.mode(h:ReflectionProbe) -> i32 { h.read().mode }
+// A copy renders into a cube of its own, and captures as a new probe does.
+fn probeCloned(id:u64) {
+    let h=ReflectionProbe { id }
+    let r=h.read()
+    r.camera=.None
+    r.realtimeTexture=Texture {}
+    r.shown=Texture {}
+    r.into=0
+    r.intoCamera=.None
+    r.intoCube=0
+    r.requested=0
+    r.finished=0
+    h.save(r)
+}
 pub fn ReflectionProbe.setMode(h:ReflectionProbe,value:i32) { let r=h.read(); r.mode=value; h.save(r) }
 pub fn ReflectionProbe.nearClipPlane(h:ReflectionProbe) -> f32 { h.read().nearClipPlane }
 pub fn ReflectionProbe.setNearClipPlane(h:ReflectionProbe,value:f32) { let r=h.read(); r.nearClipPlane=value; h.save(r) }
@@ -256,7 +270,9 @@ fn lightProbeAdded(id:u64) {
 }
 fn lightProbeRemoved(id:u64) {
     let h=ReflectionProbe { id }
-    if h.read().camera is .Some(camera) { camera.renderTarget().dispose() }
+    let r=h.read()
+    if r.camera is .Some(camera) { camera.renderTarget().dispose(); endRig(camera) }
+    if r.intoCamera is .Some(into) { endRig(into) }
     if h.enabled() { lightProbeNotify(h,false) }
 }
 pub fn ReflectionProbe.enabled(h:ReflectionProbe) -> bool { Behaviour { id:h.id }.enabled() }

@@ -12,7 +12,6 @@ struct AssetState {
     files:Vec<ResFile> = []
     textureNames:Map<u64,str> = Map.new()
     prefabs:Vec<u64> = []
-    rigs:Vec<assetsRigAsset> = []
     // Files on the way, the url of the file that arrives now, and whether the game has started.
     pending:u64 = 0
     current:str = ""

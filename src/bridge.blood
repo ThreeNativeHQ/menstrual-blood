@@ -48,7 +48,13 @@ pub fn GameObject.object3D(g: GameObject) -> three.Object3D {
     }
 }
 // The camera that draws for this Camera, at its place now.
-pub fn Camera.object3D(c: Camera) -> three.Object3D { c.drawNode() }
+pub fn Camera.object3D(c: Camera) -> three.Object3D {
+    let node = c.drawNode()
+    let s = c.settings()
+    s.held = true
+    std.web.store<RenderCamera>(c.data(), s)
+    node
+}
 // The light node of ThreeBlood. The Unity Light writes its color, place and shadow to it again when they change.
 pub fn Light.object3D(h: Light) -> three.Object3D {
     let kind = h.type()
@@ -69,8 +75,12 @@ pub fn Renderer.object3D(r: Renderer) -> three.Object3D {
     three.Object3D.new()
 }
 
-// The geometry that draws this mesh, in ThreeBlood space. A change of the mesh data writes it again.
-pub fn Mesh.geometry(mesh: Mesh) -> three.BufferGeometry { mesh.geometry }
+// The geometry that draws this mesh, in ThreeBlood space. A change of the mesh data writes it again. A game that
+// takes it can write into it, so the automatic levels of a loaded model go.
+pub fn Mesh.geometry(mesh: Mesh) -> three.BufferGeometry {
+    if mesh.id != 0 && (meshState(mesh.id).edit { s => s.lodCount <= 1 && s.levels.made.len() > 0 }) { meshDropLevels(mesh) }
+    mesh.geometry
+}
 // A mesh that draws the geometry of the game. Its Unity data (vertices, triangles) is empty.
 pub fn Mesh.fromGeometry(geometry: three.BufferGeometry) -> Mesh {
     let mesh = Mesh.new()

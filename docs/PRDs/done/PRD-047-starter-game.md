@@ -5,7 +5,7 @@
 **Complexity:** 3 (LOW)
 **Owner:** João
 **Depends on:** [PRD-036](PRD-036-project-scaffold.md) (`tools/cli/engine`), [PRD-040](PRD-040-engine-test.md) (the form of a play test), both done.
-**Lane:** branch `starter-game`, DeepSeek V4.1 Flash max. Follow the [lane rules](../../../ROADMAP.md#lane-rules).
+**Lane:** branch `starter-game`, DeepSeek V4.1 Flash max. Follow the [lane rules](../../releases/v1.0.0.md#lane-rules).
 
 ## Context
 

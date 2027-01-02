@@ -5,7 +5,7 @@
 **Complexity:** 4 (MEDIUM)
 **Owner:** João
 **Depends on:** PRD-036 for phase 2 only, which changes `tools/cli/engine`
-**Lane:** branch `one-html-file`, DeepSeek V4.1 Flash max. Follow the [lane rules](../../../ROADMAP.md#lane-rules).
+**Lane:** branch `one-html-file`, DeepSeek V4.1 Flash max. Follow the [lane rules](../../releases/v1.0.0.md#lane-rules).
 
 ## Context
 

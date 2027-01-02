@@ -39,11 +39,6 @@ fn meshLevelPlan(mesh: Mesh) -> MeshLevelPlan {
         MeshLevelPlan { subs: s.subs.len(), lodCount: s.lodCount, curve: s.lodCurve, bounds: s.bounds, made: s.levels.made.len(), errors, stamp: s.levels.stamp }
     }
 }
-// Whether a game limits what mesh.geometry draws.
-fn meshLimited(mesh: Mesh) -> bool {
-    let range = mesh.geometry.drawRange()
-    range.start != 0.0 || std.f64.is_finite(range.count)
-}
 // For tests: the error of each level that the engine made, from level 1.
 pub fn meshLevelErrors(mesh: Mesh) -> Vec<f32> { meshState(mesh.id).edit { s => s.levels.errors.clone() } }
 // Level 0 of a script is a draw range. A draw without a level pass, such as Graphics.DrawMesh, draws that alone.

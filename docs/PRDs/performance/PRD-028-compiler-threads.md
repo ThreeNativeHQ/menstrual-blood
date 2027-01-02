@@ -1,12 +1,13 @@
 # PRD-028 — Threads for Blood code in the browser
 
 **Status:** PARTIAL
+**Release:** [v1.0.0](../../releases/v1.0.0.md)
 **Blocker:** AC-4 is missed: `cubes` 0.86× and `particles` 0.12× of the faster native rival, `characters` 1.04× is not valid.
 **Priority:** P1 — João, 2026-12-30: "Add Wasm threads to the Blood compiler".
 **Complexity:** 9 (HIGH)
 **Owner:** João
 **Depends on:** PRD-027
-**Lane:** Astra 6.3 medium. Follow the [lane rules](../../ROADMAP.md#lane-rules).
+**Lane:** Astra 6.3 medium. Follow the [lane rules](../../releases/v1.0.0.md#lane-rules).
 
 ## Context
 
@@ -30,7 +31,7 @@ We cannot push to that repository. The change is a patch that ThreeBlood applies
 - [x] AC-1 [local] The patched compiler builds a program whose 4 workers share memory: atomics, the allocator and a trap work. — proof: `node test/threads.mjs` in Chromium
 - [x] AC-2 [local] Without the option the compiler output is equal byte for byte to the output of the pinned compiler. — proof: `node test/threads.mjs`
 - [x] AC-3 [local] The particle, animation and script suites pass in the browser with threads. — proof: `node test/particles.mjs`, `node test/animation.mjs`, `node test/scripts.mjs`. All three passed with `--threads` in Chromium and separately in Node. Again on 121fcc2, Debian laptop, with `test/threads.mjs`, `test/workers.mjs`, `test/build.mjs`, `test/audio/capture.mjs`, `test/physics.mjs` and `test/navigation.mjs`: all passed.
-- [ ] AC-4 [local] `particles`, `characters` and `cubes` in the browser are at least as fast as the native build of the faster rival (PRD-026 AC-6). — proof: `tools/speed-gate --round web` — Evidence: Final, 2026-12-30: `characters` 1.04× (0.515 ms, Unity 0.533, our runs 12.6% apart, not valid), `cubes` 0.86× (0.775 ms, Godot 0.664), `particles` 0.12× (0.705 ms, Godot 0.084). [The table](../performance/README.md). Reason: the frames of `particles` and `characters` mostly wait for the graphics process of Chromium. An empty browser frame needs 0.125 ms, so `particles` cannot reach 1×.
+- [ ] AC-4 [local] `particles`, `characters` and `cubes` in the browser are at least as fast as the native build of the faster rival (PRD-026 AC-6). — proof: `tools/speed-gate --round web` — Evidence: Final, 2026-12-30: `characters` 1.04× (0.515 ms, Unity 0.533, our runs 12.6% apart, not valid), `cubes` 0.86× (0.775 ms, Godot 0.664), `particles` 0.12× (0.705 ms, Godot 0.084). [The table](../../performance/README.md). Reason: the frames of `particles` and `characters` mostly wait for the graphics process of Chromium. An empty browser frame needs 0.125 ms, so `particles` cannot reach 1×.
 - [x] AC-5 [local] The patch is one file that applies to the pinned hash, and a clean clone builds with it. — proof: `node test/release.mjs` passed from a clean clone of 1803ea0 on Debian. Quick start ran on WebGPU and Linux, sample game on WebGPU. The two upstream Blood downloads used local copies of the exact archives with setup’s SHA-256 checks. ThreeBlood fetched the pinned commit. Repeated from a clean clone of 121fcc2 (ThreeBlood 8cedc95 on v1.2.3): passed.
 
 ## Decisions

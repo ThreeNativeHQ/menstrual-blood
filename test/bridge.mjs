@@ -77,7 +77,10 @@ async function kept() {
     'a level reached through renderAttach', '200 meshes, each used one time',
     'a level with fewer triangles than its room', 'the same, two instanced copies', 'the same, its shadow',
     'a draw range of the game stays after GetIndexBuffer', 'a draw range of the game comes back after SetLods',
-    'a draw range of the game on a model with levels', 'a draw range of the game after a level is on the screen']
+    'a draw range of the game on a model with levels', 'a draw range of the game after a level is on the screen',
+    'an edit through mesh.geometry() after a level is on the screen',
+    'a material swap and a sharedMesh change keep the shadow',
+    'a material list follows the submeshes of the new mesh']
   const STEADY = [6, 8, 9, 10, 11, 13]
   const only = process.env.KEPT_ROWS?.split(',').map(Number)
   const root = mkdtempSync(join(tmpdir(), 'ua042-kept-'))
@@ -87,6 +90,7 @@ async function kept() {
     execFileSync(resolve('tools/cli/engine'), ['init'], { cwd: app, stdio: 'ignore' })
     mkdirSync(join(app, 'assets/Resources/models'), { recursive: true })
     writeFileSync(join(app, 'assets/Resources/models/bumpy.glb'), bumpy(false))
+    writeFileSync(join(app, 'assets/Resources/models/bumpy2.glb'), bumpy(false))
     execFileSync(resolve('tools/web/build'), [app], { cwd: root, stdio: 'inherit' })
     let logs = []
     const failed = []
@@ -101,6 +105,19 @@ async function kept() {
         for (let i = 0; i < p.length; i += 4) if (p[i] > 200 && p[i + 1] > 200 && p[i + 2] > 200) n++
         return n
       }, (await page.locator('canvas').screenshot()).toString('base64'))
+      // The pixels that differ by more than 8 levels between two shots.
+      const differ = async (a, b) => page.evaluate(async ([a, b]) => {
+        const read = async s => {
+          const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,' + s)).blob())
+          const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')
+          ctx.drawImage(bitmap, 0, 0)
+          return ctx.getImageData(0, 0, bitmap.width, bitmap.height).data
+        }
+        const [p, q] = [await read(a), await read(b)]
+        let n = 0
+        for (let i = 0; i < p.length; i += 4) if (Math.max(Math.abs(p[i] - q[i]), Math.abs(p[i + 1] - q[i + 1]), Math.abs(p[i + 2] - q[i + 2])) > 8) n++
+        return n
+      }, [a, b])
       let loaded = false
       for (const [row, name] of ROWS.entries()) {
         if (only && !only.includes(row)) continue
@@ -123,10 +140,10 @@ async function kept() {
         for (let i = 0; i < 900 && !logs.includes('kept done'); i++) {
           last = await frame()
           await page.waitForTimeout(STEADY.includes(row) ? 1 : 20)
-          for (const name of ['full', 'shrunk', 'fresh']) {
+          for (const name of ['full', 'shrunk', 'fresh', 'late', 'early', 'swapped', 'near', 'shared', 'one', 'oneFresh', 'two', 'twoFresh', 'blank']) {
             if (!shots[name] && logs.includes(`kept shot ${name}`)) shots[name] = (await page.locator('canvas').screenshot()).toString('base64')
           }
-          for (const name of ['level', 'limited', 'back']) {
+          for (const name of ['level', 'limited', 'back', 'late', 'early']) {
             if (!phases[name] && logs.includes(`kept phase ${name}`)) phases[name] = Math.round(last.triangles) - base
           }
           if ((row === 7 || row === 12) && !first && logs.some(l => l.startsWith('kept kept'))) first = await white()
@@ -167,19 +184,6 @@ async function kept() {
           note = `, the kept attribute reads ${value('kept')} each time, the geometry has ${value('fresh')} after more triangles, the kept index reads ${value('index after')}, bytes ${b.join(' then ')}`
         }
         if (row >= 14 && row <= 16) {
-          // The pixels that differ by more than 8 levels between two shots.
-          const differ = async (a, b) => page.evaluate(async ([a, b]) => {
-            const read = async s => {
-              const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,' + s)).blob())
-              const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')
-              ctx.drawImage(bitmap, 0, 0)
-              return ctx.getImageData(0, 0, bitmap.width, bitmap.height).data
-            }
-            const [p, q] = [await read(a), await read(b)]
-            let n = 0
-            for (let i = 0; i < p.length; i += 4) if (Math.max(Math.abs(p[i] - q[i]), Math.abs(p[i + 1] - q[i + 1]), Math.abs(p[i + 2] - q[i + 2])) > 8) n++
-            return n
-          }, [a, b])
           good &&= ['full', 'shrunk', 'fresh'].every(n => shots[n])
           if (good) {
             const [stale, changed] = [await differ(shots.shrunk, shots.fresh), await differ(shots.full, shots.shrunk)]
@@ -201,9 +205,33 @@ async function kept() {
           note = `, ${triangles} triangles drawn${row === 18 ? `, range ${value('range')}` : ''}`
         }
         if (row === 20) {
-          // A level on the screen, then the limit (0, 3): one triangle, then the level again.
-          good &&= phases.level > 1 && phases.level < 40640 && phases.limited === 1 && phases.back === phases.level
+          // A level on the screen, then mesh.geometry() ends the levels: 1 triangle, then the whole mesh.
+          good &&= phases.level > 1 && phases.level < 40640 && phases.limited === 1 && phases.back === 40640
           note = `, level ${phases.level} triangles, limited ${phases.limited}, back ${phases.back}`
+        }
+        if (row === 21) {
+          // An edit through mesh.geometry() after a level is on screen equals the edit before the first draw.
+          const stale = shots.late && shots.early ? await differ(shots.late, shots.early) : -1
+          good &&= phases.level > 1 && phases.level < 40640 && phases.late === 40640 && phases.early === 40640 && stale === 0
+          note = `, level ${phases.level} triangles, late ${phases.late}, early ${phases.early}, ${stale} pixels differ`
+        }
+        if (row === 22) {
+          // A far model after a material swap equals one that had that material from the start; a near object
+          // before and after a sharedMesh change is the same picture.
+          const swapped = shots.swapped && shots.fresh ? await differ(shots.swapped, shots.fresh) : -1
+          const shared = shots.near && shots.shared ? await differ(shots.near, shots.shared) : -1
+          good &&= swapped === 0 && shared === 0
+          note = `, swap ${swapped} pixels differ from a fresh model, sharedMesh change ${shared} pixels differ`
+        }
+        if (row === 23) {
+          // A mesh of one submesh draws with the first material after a swap from two, and a mesh of two
+          // submeshes draws both materials after a swap from one.
+          const one = shots.one && shots.oneFresh ? await differ(shots.one, shots.oneFresh) : -1
+          const two = shots.two && shots.twoFresh ? await differ(shots.two, shots.twoFresh) : -1
+          const aVisible = shots.one && shots.blank ? await differ(shots.one, shots.blank) : -1
+          const bVisible = shots.two && shots.blank ? await differ(shots.two, shots.blank) : -1
+          good &&= one === 0 && two === 0 && aVisible > 0 && bVisible > 0
+          note = `, one submesh ${one} pixels differ from fresh (${aVisible} from empty), two submeshes ${two} pixels differ from fresh (${bVisible} from empty)`
         }
         console.log(`kept ${row} ${name}: ${good ? 'ok' : 'FAILED'}${note}${text ? `, error text '${text}'` : ''}`)
         if (!good) failed.push(name)

@@ -5,7 +5,7 @@
 **Complexity:** 4 (MEDIUM)
 **Owner:** João
 **Depends on:** [PRD-036](PRD-036-project-scaffold.md), done. [PRD-043](PRD-043-engine-check.md), done in PR 7.
-**Lane:** branch `engine-test`, Astra 6.3 medium. Follow the [lane rules](../../../ROADMAP.md#lane-rules).
+**Lane:** branch `engine-test`, Astra 6.3 medium. Follow the [lane rules](../../releases/v1.0.0.md#lane-rules).
 
 ## Context
 

@@ -7,7 +7,7 @@
 **Complexity:** 6 (MEDIUM)
 **Owner:** João
 **Depends on:** PRD-006, PRD-007, PRD-010, PRD-011, PRD-012, PRD-015, PRD-018
-**Lane:** Sonnet 5.6 high. Follow the [lane rules](../../../ROADMAP.md#lane-rules).
+**Lane:** Sonnet 5.6 high. Follow the [lane rules](../../releases/v1.0.0.md#lane-rules).
 
 ## Context
 

@@ -24,13 +24,20 @@ fn copyTree(g:GameObject,parent:Transform,mut pairs:Vec<Pair>) -> GameObject {
     copy.SetActive(g.activeSelf())
     world().edit { w =>
         let from=poseIndex(w,g.id)
-        if w.poses[from].mesh is .Some(mesh) {
-            let duplicate=mesh.duplicate(false)
+        // A disabled Renderer stays hidden: the pose keeps that, not only the component.
+        let to=poseIndex(w,copy.id)
+        w.poses[to].rendererEnabled=w.poses[from].rendererEnabled
+        if w.poses[from].mesh is .Some(mesh) && !w.poses[from].gone {
+            // The root of an imported rig holds its skinned meshes and its skeleton: the copy takes the whole tree.
+            // A rig stays a rig without its Animator.
+            let made=w.poses[from].made
+            let duplicate=if made!=0 { three.SkeletonUtils.duplicate(mesh) } else { mesh.duplicate(false) }
             if renderNodeGeometry(mesh) is .Some(shown) {
                 let full=renderFullGeometry(g.id,shown)
                 if full.id!=shown.id { duplicate.setGeometry(full) }
             }
             attachMesh(mut w,copy.id,duplicate)
+            if made!=0 { w.poses[to].made=rigCopy(mesh,duplicate,rigMade(made)) }
         }
     }
     for i:u64 in 1..g.GetComponentCount().to_u64() {
@@ -46,11 +53,19 @@ fn remap(pairs:[Pair],id:u64) -> u64 {
     for pair in pairs { if pair.source==id { return pair.copy } }
     id
 }
+// The copy shares assets, and no state that one of the two can change.
+fn componentsCloned(pairs:[Pair]) {
+    for pair in pairs {
+        let kind=world().edit { w => w.slots[idx(pair.copy)].kind }
+        if kind==72 || kind==76 || kind==87 || kind==94 || kind==69 || kind==101 { renderCloned(pair.copy) }
+        else if kind==66 { lodCloned(pair.copy,pairs) }
+        else if kind==36 { cameraCloned(pair.copy) }
+        else if kind==82 { probeCloned(pair.copy) }
+        else if kind==100 { textCloned(pair.source,pair.copy) }
+    }
+}
 pub fn Object.Instantiate(original:Object) -> Object {
     let id=world().edit { w => ownerOf(w,original.id) }
-    // A rig of Resources imports again (src/assets/prefab.blood). copyTree would share its skeleton.
-    let rig=if id==original.id { assetsRigClone(id) } else { 0u64 }
-    if rig!=0 { return Object { id:rig } }
     let pairs:Vec<Pair> = []
     let copy=copyTree(GameObject { id },Transform {},mut pairs)
     world().edit { w =>
@@ -81,6 +96,8 @@ pub fn Object.Instantiate(original:Object) -> Object {
             }
         }
     }
+    animationCloned(pairs.view_of())
+    componentsCloned(pairs.view_of())
     // A clone of a prefab of Resources is active (src/assets/prefab.blood).
     assetsCloned(id,copy.id)
     // copyTree copies the data of a MeshFilter and does not call its setter.

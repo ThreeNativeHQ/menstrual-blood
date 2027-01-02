@@ -40,6 +40,27 @@ fn LODGroup.rows(g:LODGroup) -> std.web.Ref<RenderLODs> {
     if std.web.load<u64>(p)==0 { std.web.store<u64>(p,std.web.Ref.new(RenderLODs {}).id()) }
     std.web.Ref.from_id<RenderLODs>(std.web.load<u64>(p))
 }
+// The level table goes with its LODGroup.
+fn lodDrop(row:u64) {
+    let id=std.web.load<u64>(row)
+    if id!=0 { std.web.Ref.from_id<RenderLODs>(id).free() }
+}
+fn lodClone(from:u64,to:u64) { std.web.store<u64>(to,std.web.load<u64>(from)) }
+// A copy has levels of its own, and they name the renderers of the copy.
+fn lodCloned(id:u64,pairs:[Pair]) {
+    let p=componentData(Component { id })
+    let old=std.web.load<u64>(p)
+    if old==0 { return }
+    let next=RenderLODs {}
+    std.web.Ref.from_id<RenderLODs>(old).edit { s =>
+        next=RenderLODs { levels:renderLevels(s.levels.view_of()),enabled:s.enabled,size:s.size,localReferencePoint:s.localReferencePoint,
+            fadeMode:s.fadeMode,animateCrossFading:s.animateCrossFading,lastLODBillboard:s.lastLODBillboard,globalIlluminationLOD:s.globalIlluminationLOD,forced:s.forced }
+    }
+    for i:u64 in 0..next.levels.len() {
+        for j:u64 in 0..next.levels[i].renderers.len() { next.levels[i].renderers[j]=Renderer { id:remap(pairs,next.levels[i].renderers[j].id) } }
+    }
+    std.web.store<u64>(p,std.web.Ref.new(move next).id())
+}
 pub fn LODGroup.SetLODs(g:LODGroup,lods:[LOD]) { g.rows().edit { s =>
     for i:u64 in 0..s.levels.len() { for r in s.levels[i].renderers { renderLODVisible(r,true) } }
     s.levels=renderLevels(lods)
@@ -378,8 +399,6 @@ fn renderMeshLevels(c:Camera) {
             let r=Renderer { id:renderer }
             level=if plan.lodCount>1 { renderScriptLevel(c,r,plan) }
                 else if r.forceMeshLod()<0 { renderInnerLevel(view,GameObject { id:entry.object }.transform(),plan) } else { 0i32 }
-            // A game limits the model: a level that the engine made would draw the triangles that it hides.
-            if plan.lodCount<=1 && level>0 && meshLimited(mesh) { level=0i32 }
         }
         if before==after && level==entry.level && plan.stamp==entry.stamp && node.1==entry.geometry { continue }
         // A hidden object of one submesh takes level 0, which sets the draw range of the mesh: when it appears, it can

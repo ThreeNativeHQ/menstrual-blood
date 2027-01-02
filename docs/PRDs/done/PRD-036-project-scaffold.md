@@ -5,7 +5,7 @@
 **Complexity:** 1 (LOW)
 **Owner:** João
 **Depends on:** [PRD-029](PRD-029-cli.md)
-**Lane:** branch `project-scaffold`. Follow the [lane rules](../../../ROADMAP.md#lane-rules). [PRD-035](PRD-035-mac-download.md) edits `tools/cli/engine`, `tools/workspace` and `test/cli.mjs` too, so run the two one after the other.
+**Lane:** branch `project-scaffold`. Follow the [lane rules](../../releases/v1.0.0.md#lane-rules). [PRD-035](PRD-035-mac-download.md) edits `tools/cli/engine`, `tools/workspace` and `test/cli.mjs` too, so run the two one after the other.
 
 ## Context
 

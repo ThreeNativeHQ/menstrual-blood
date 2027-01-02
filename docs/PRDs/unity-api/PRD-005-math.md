@@ -1,13 +1,14 @@
 # PRD-005 — Math: vectors, quaternions, matrices, curves, random
 
 **Status:** PARTIAL
+**Release:** [v1.0.0](../../releases/v1.0.0.md)
 **Blocker:** AC-2 and AC-4 miss the strict limit in 106 values (38 curve, 68 gradient), and AC-5 is 1.2× slower than `three`. The reasons are beside each box.
 **Priority:** P0 — Each other PRD uses these types.
 **Complexity:** 5 (MEDIUM)
 **Owner:** João
 **Depends on:** PRD-001
-**Lane:** Sonnet 5.6 high. Follow the [lane rules](../../ROADMAP.md#lane-rules).
-**Work list:** [every member, with its Unity parameters](../api/PRD-005.md)
+**Lane:** Sonnet 5.6 high. Follow the [lane rules](../../releases/v1.0.0.md#lane-rules).
+**Work list:** [every member, with its Unity parameters](../../api/PRD-005.md)
 
 ## Context
 

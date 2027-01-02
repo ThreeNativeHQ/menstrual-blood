@@ -46,6 +46,7 @@ fn ribbonColumns() {
     registerComponent(101, bindingBytes() + 8, .Some(dropRibbon), .Some(cloneRibbon))
 }
 fn dropRibbon(row: u64) {
+    bindingDrop(row)
     let id = std.web.load<u64>(row + bindingBytes())
     if id == 0 { return }
     std.web.Ref.from_id<Ribbon>(id).edit { r => if r.node is .Some(node) { let _ = node.removeFromParent() } }

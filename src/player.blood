@@ -60,6 +60,7 @@ pub fn Player.frame(mut player: Player, time: f64) {
     if pending>0 { renderState().edit { s => s.manual.clear() } }
     for index:u64 in 0..player.cameras.len() {
         let c=player.cameras[index]
+        if !alive(c.id) { continue }
         c.beginRender()
         renderCamera(mut player,c,true)
     }
@@ -78,6 +79,10 @@ pub fn Player.flush(mut player: Player, mut output: [u32]) -> u32 {
     count
 }
 fn renderCamera(mut player:Player,c:Camera,automatic:bool) {
+    if !alive(c.id) {
+        if automatic { Camera.SetupCurrent(Camera {}) }
+        return
+    }
     let r=c.pixelRect()
     let target=textureCameraTarget(c.renderTarget(),r)
     player.renderer.edit { renderer =>
@@ -100,14 +105,19 @@ fn renderCamera(mut player:Player,c:Camera,automatic:bool) {
     let skip=bridgeBefore(c)
     // A callback can change a renderer of a group for this camera.
     instancingFrame()
-    canvasBeforeCamera(c)
-    if !skip { player.renderer.edit { renderer => renderer.render(player.scene,node) } }
-    bridgeAfter(c)
+    // A destroyed camera draws nothing and has nothing to end. The state of the frame goes back all the same.
+    if alive(c.id) {
+        canvasBeforeCamera(c)
+        if !skip { player.renderer.edit { renderer => renderer.render(player.scene,node) } }
+        bridgeAfter(c)
+    }
     if sky is .Some(_) { player.scene.setBackgroundNode(sky) }
     renderStyle(style,false)
-    player.renderer.edit { renderer => c.executeEvents(mut renderer,false) }
-    if automatic { c.endRender() }
-    renderOverlay(c)
+    if alive(c.id) {
+        player.renderer.edit { renderer => c.executeEvents(mut renderer,false) }
+        if automatic { c.endRender() }
+        if alive(c.id) { renderOverlay(c) }
+    } else if automatic { Camera.SetupCurrent(Camera {}) }
     if target is .Some(_) { player.renderer.edit { renderer => renderer.setRenderTarget(.None) } }
 }
 pub fn Player.resize(mut player: Player, width: f64, height: f64) {

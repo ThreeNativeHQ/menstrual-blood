@@ -5,8 +5,8 @@
 **Complexity:** 6 (MEDIUM)
 **Owner:** João
 **Depends on:** PRD-009
-**Lane:** Sonnet 5.6 high. Follow the [lane rules](../../../ROADMAP.md#lane-rules).
-**Work list:** [every member, with its Unity parameters](../../../api/PRD-016.md)
+**Lane:** Sonnet 5.6 high. Follow the [lane rules](../../releases/v1.0.0.md#lane-rules).
+**Work list:** [every member, with its Unity parameters](../../api/PRD-016.md)
 
 ## Context
 

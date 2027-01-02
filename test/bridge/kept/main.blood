@@ -1,5 +1,5 @@
 // What a game keeps from the scene, and what the engine keeps for its levels of detail, for test/bridge.mjs
-// (PRD-042). One key for each row, A to U. No row calls ThreeBlood.renderer(), and only the rows that walk
+// (PRD-042). One key for each row, A to X. No row calls ThreeBlood.renderer(), and only the rows that walk
 // the scene call ThreeBlood.scene().
 namespace kept
 pub fn root() {}
@@ -8,6 +8,9 @@ pub struct State {
     mesh: Mesh
     item: GameObject = GameObject {}
     other: GameObject = GameObject {}
+    wall: GameObject = GameObject {}
+    material: Material = Material {}
+    material2: Material = Material {}
     geometry: Option<three.BufferGeometry> = .None
     position: Option<three.BufferAttribute> = .None
     indices: Option<three.BufferAttribute> = .None
@@ -104,6 +107,36 @@ fn show(mesh: Mesh, level: i16) -> GameObject {
     item
 }
 
+fn unlit(color: Color) -> Material {
+    let m = Material.new(Shader.Find("Unlit/Color"))
+    m.color = color
+    m
+}
+
+// A square of two triangles: `parts` 2 puts one triangle in each submesh, 1 puts both in submesh 0.
+fn square(parts: i32) -> Mesh {
+    let points: Vec<Vector3> = [Vector3.new(-1.2f32, -1.2f32, 0), Vector3.new(1.2f32, -1.2f32, 0), Vector3.new(1.2f32, 1.2f32, 0), Vector3.new(-1.2f32, 1.2f32, 0)]
+    let mesh = Mesh.new()
+    mesh.vertices = points.view_of()
+    if parts == 2 {
+        mesh.subMeshCount = 2
+        mesh.SetTriangles([0i32, 2, 1], 0)
+        mesh.SetTriangles([0i32, 3, 2], 1)
+    } else {
+        mesh.SetTriangles([0i32, 2, 1, 0i32, 3, 2], 0)
+    }
+    mesh
+}
+
+fn showTwo(mesh: Mesh, first: Material, second: Material) -> GameObject {
+    let item = GameObject.new("item")
+    item.AddComponent<MeshFilter>().sharedMesh = mesh
+    let renderer = item.AddComponent<MeshRenderer>()
+    renderer.sharedMaterials = [first, second]
+    item.transform.position = Vector3.new(0, 0, 6)
+    item
+}
+
 // The bytes of all geometries and attributes that live, as ThreeBlood counts them.
 fn bytes() { Debug.Log("kept bytes: ${three.geometryLiveBytes()}") }
 
@@ -118,6 +151,17 @@ fn rangeGeometry() -> three.BufferGeometry {
     let _ = g.setIndex(three.BufferAttribute.new(index, 1.0))
     let _ = g.setDrawRange(0.0, 3.0)
     g
+}
+
+// Scale every position of a geometry by `by`, in place.
+fn scaleGeometry(g: three.BufferGeometry, by: f64) {
+    if g.getAttribute("position") is .Some(a) {
+        for i: u64 in 0..a.count().to_u64() {
+            let at = i.to_f64()
+            let _ = a.setXYZ(at, a.getX(at) * by, a.getY(at) * by, a.getZ(at) * by)
+        }
+        let _ = a.setNeedsUpdate(true)
+    }
 }
 
 fn read(name: str, a: three.BufferAttribute) {
@@ -227,7 +271,7 @@ fn once(mut s: State, levels: bool) {
 fn Driver.Update(mut this: Driver) {
     state().edit { s =>
         if s.row < 0 {
-            for k in 0..21i32 { if Input.GetKeyDown(KeyCode.A + k) { s.row = k } }
+            for k in 0..24i32 { if Input.GetKeyDown(KeyCode.A + k) { s.row = k } }
             if s.row < 0 { return }
             if s.row == 6 || s.row == 8 || s.row == 10 {
                 strip(s.mesh, if s.row == 10 { 30 } else { 10 })
@@ -238,13 +282,28 @@ fn Driver.Update(mut this: Driver) {
                 s.geometry = .Some(g)
                 s.mesh = Mesh.fromGeometry(g)
                 s.item = show(s.mesh, 0i16)
-            } else if s.row == 19 || s.row == 20 {
+            } else if s.row == 19 || s.row == 20 || s.row == 21 {
                 s.item = Object.Instantiate(Resources.Load<GameObject>("models/bumpy"), Vector3.new(0, 0, 40), Quaternion.identity())
                 let mesh = s.item.GetComponentInChildren<MeshFilter>(true).sharedMesh
-                let g = mesh.geometry()
-                s.geometry = .Some(g)
-                if s.row == 19 { let _ = g.setDrawRange(0.0, 3.0) }
                 s.mesh = mesh
+                if s.row == 19 {
+                    let g = mesh.geometry()
+                    s.geometry = .Some(g)
+                    let _ = g.setDrawRange(0.0, 3.0)
+                }
+            } else if s.row == 22 {
+                s.item = Object.Instantiate(Resources.Load<GameObject>("models/bumpy"), Vector3.new(0, 0, 40), Quaternion.identity())
+                let sun = GameObject.new("sun").AddComponent<Light>()
+                sun.type = LightType.Directional
+                sun.shadows = LightShadows.Hard
+                sun.transform.rotation = Quaternion.Euler(45, 35, 0)
+                let wall = GameObject.CreatePrimitive(PrimitiveType.Cube)
+                wall.transform.position = Vector3.new(0, 0, 42)
+                wall.transform.localScale = Vector3.new(20, 20, 0.5f32)
+                s.wall = wall
+            } else if s.row == 23 {
+                s.material = unlit(Color.red)
+                s.material2 = unlit(Color.green)
             } else if s.row != 9 && s.row != 13 {
                 let levels = s.row < 3 || s.row > 6
                 s.mesh = ball(levels)
@@ -406,7 +465,9 @@ fn Driver.Update(mut this: Driver) {
         if s.row == 20 {
             if s.frame == 8 { Debug.Log("kept phase level") }
             if s.frame == 12 {
-                if s.geometry is .Some(g) { let _ = g.setDrawRange(0.0, 3.0) }
+                let g = s.mesh.geometry()
+                s.geometry = .Some(g)
+                let _ = g.setDrawRange(0.0, 3.0)
             }
             if s.frame == 16 { Debug.Log("kept phase limited") }
             if s.frame == 20 {
@@ -414,6 +475,94 @@ fn Driver.Update(mut this: Driver) {
             }
             if s.frame == 24 { Debug.Log("kept phase back") }
             if s.frame == 28 { Debug.Log("kept done") }
+            return
+        }
+        if s.row == 21 {
+            if s.frame == 8 { Debug.Log("kept phase level") }
+            if s.frame == 12 {
+                let g = s.mesh.geometry()
+                s.geometry = .Some(g)
+                scaleGeometry(g, 2.0)
+            }
+            if s.frame == 20 {
+                Debug.Log("kept phase late")
+                Debug.Log("kept shot late")
+            }
+            if s.frame == 24 { s.item.SetActive(false) }
+            if s.frame == 26 {
+                s.other = Object.Instantiate(Resources.Load<GameObject>("models/bumpy2"), Vector3.new(0, 0, 40), Quaternion.identity())
+                let mesh = s.other.GetComponentInChildren<MeshFilter>(true).sharedMesh
+                let g = mesh.geometry()
+                scaleGeometry(g, 2.0)
+            }
+            if s.frame == 34 {
+                Debug.Log("kept phase early")
+                Debug.Log("kept shot early")
+            }
+            if s.frame == 38 { Debug.Log("kept done") }
+            return
+        }
+        // A far model that shows a level keeps its shadow when the material changes, and a near object keeps its
+        // shadow when sharedMesh changes.
+        if s.row == 22 {
+            if s.frame == 8 {
+                let m = Material.new(Shader.Find("Standard"))
+                s.material = m
+                s.item.GetComponentInChildren<MeshRenderer>(true).sharedMaterial = m
+            }
+            if s.frame == 12 { Debug.Log("kept shot swapped") }
+            if s.frame == 16 { s.item.SetActive(false) }
+            if s.frame == 18 {
+                s.other = Object.Instantiate(Resources.Load<GameObject>("models/bumpy"), Vector3.new(0, 0, 40), Quaternion.identity())
+                s.other.GetComponentInChildren<MeshRenderer>(true).sharedMaterial = s.material
+            }
+            if s.frame == 28 { Debug.Log("kept shot fresh") }
+            if s.frame == 32 {
+                s.other.SetActive(false)
+                s.wall.transform.position = Vector3.new(0, 0, 9)
+            }
+            if s.frame == 34 {
+                s.mesh = ball(true)
+                s.item = show(s.mesh, 0i16)
+                s.item.transform.position = Vector3.new(-1.0f32, 0.8f32, 6)
+            }
+            if s.frame == 42 { Debug.Log("kept shot near") }
+            if s.frame == 46 {
+                let next = ball(true)
+                s.item.GetComponent<MeshFilter>().sharedMesh = next
+            }
+            if s.frame == 52 { Debug.Log("kept shot shared") }
+            if s.frame == 56 { Debug.Log("kept done") }
+            return
+        }
+        // Row 23: the material list of the node follows the submeshes of the new mesh, both ways.
+        if s.row == 23 {
+            if s.frame == 4 {
+                s.mesh = square(2)
+                s.item = showTwo(s.mesh, s.material, s.material2)
+            }
+            if s.frame == 10 { s.item.GetComponent<MeshFilter>().sharedMesh = square(1) }
+            if s.frame == 16 { Debug.Log("kept shot one") }
+            if s.frame == 20 {
+                s.item.SetActive(false)
+                s.other = showTwo(square(1), s.material, s.material2)
+            }
+            if s.frame == 28 { Debug.Log("kept shot oneFresh") }
+            if s.frame == 32 {
+                s.other.SetActive(false)
+                s.mesh = square(1)
+                s.item = showTwo(s.mesh, s.material, s.material2)
+            }
+            if s.frame == 38 { s.item.GetComponent<MeshFilter>().sharedMesh = square(2) }
+            if s.frame == 44 { Debug.Log("kept shot two") }
+            if s.frame == 48 {
+                s.item.SetActive(false)
+                s.other = showTwo(square(2), s.material, s.material2)
+            }
+            if s.frame == 56 { Debug.Log("kept shot twoFresh") }
+            if s.frame == 60 { s.other.SetActive(false) }
+            if s.frame == 66 { Debug.Log("kept shot blank") }
+            if s.frame == 70 { Debug.Log("kept done") }
             return
         }
         // A level that is written with fewer triangles than it has room for draws its real count: the picture is the

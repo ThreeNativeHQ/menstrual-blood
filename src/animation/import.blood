@@ -65,6 +65,8 @@ pub fn GameObject.ImportRig(model:three.GLTF) -> GameObject {
             t.setLocalRotation(Quaternion.new(-q.x.to_f32(),-q.y.to_f32(),q.z.to_f32(),q.w.to_f32()))
             t.setLocalScale(Vector3.new(s.x.to_f32(),s.y.to_f32(),s.z.to_f32()))
             if body.parent() is .Some(parent) { t.SetParent(rigNode(skin,parent,g.transform()),false) }
+            // Else a copy of a rig that was loaded before the first player has this mesh twice.
+            body.removeFromParent()
             let m=Material.new(Shader.Find("Standard"))
             let row=m.row()
             row.node=body.material()
@@ -75,7 +77,7 @@ pub fn GameObject.ImportRig(model:three.GLTF) -> GameObject {
             world().edit { w => attachMesh(mut w,holder.id,body) }
         }
     }
-    world().edit { w => attachMesh(mut w,g.id,root) }
+    world().edit { w => attachMesh(mut w,g.id,root); w.poses[poseIndex(w,g.id)].made=rigNodes(root) }
     player.record().edit { d => d.mixer=.Some(three.AnimationMixer.new(root)) }
     player.setRuntimeAnimatorController(graph)
     g
@@ -119,6 +121,76 @@ fn rigPositions(body:three.Object3D) -> Vec<f32> {
         out.push(v.x.to_f32()); out.push(v.y.to_f32()); out.push(v.z.to_f32())
     }
     out
+}
+fn animationNode(g:GameObject) -> Option<three.Object3D> { world().edit { w => w.poses[poseIndex(w,g.id)].mesh } }
+fn animationIsRig(g:GameObject) -> bool {
+    let player=Animator { id:g.GetComponent(18).id }
+    player.id!=0 && (player.record().edit { d => d.mixer is .Some(_) })
+}
+// Object.Instantiate copied the GameObjects of a hierarchy and the three tree of each imported rig in it. Each copy
+// gets a mixer for its tree, and each SkinnedMeshRenderer its node, skeleton and bone Transforms in the copy.
+fn animationCloned(pairs:[Pair]) {
+    if stateRoot(11)==0 { return }
+    // The nodes of the original trees and of their copies, in one order.
+    let from:Vec<three.Object3D> = []
+    let to:Vec<three.Object3D> = []
+    for pair in pairs {
+        if (world().edit { w => w.slots[idx(pair.copy)].kind })!=0 { continue }
+        let source=GameObject { id:pair.source }
+        let made=world().edit { w => w.poses[poseIndex(w,source.id)].made }
+        if made==0 { continue }
+        let a=animationNode(source) ?? continue
+        let b=animationNode(GameObject { id:pair.copy }) ?? continue
+        // Only the nodes of the engine: the copy has none of the game's (rigCopy), and the two walks stay in step.
+        let nodes=rigMade(made)
+        a.traverse { node => if rigHas(nodes,node) { from.push(node) } }
+        b.traverse { node => to.push(node) }
+        let player=Animator { id:GameObject { id:pair.copy }.GetComponent(18).id }
+        if player.id!=0 { player.record().edit { d => d.mixer=.Some(three.AnimationMixer.new(b)) } }
+    }
+    for pair in pairs {
+        if (world().edit { w => w.slots[idx(pair.copy)].kind })!=87 { continue }
+        let copy=SkinnedMeshRenderer { id:pair.copy }
+        let holder=(Component { id:pair.copy }).gameObject()
+        let built=animationNode(holder)
+        // As in Unity, the copy has the mesh of the original. The first read makes the Mesh of an imported skin.
+        let _=(SkinnedMeshRenderer { id:pair.source }).sharedMesh()
+        (SkinnedMeshRenderer { id:pair.source }).record().edit { d => copy.record().edit { c =>
+            // A reference inside the hierarchy goes to the copy, as in Unity.
+            c.bones.clear()
+            for bone in d.bones { c.bones.push(Transform { id:remap(pairs,bone.id) }) }
+            c.rootBone=Transform { id:remap(pairs,d.rootBone.id) }
+            // A script made this skin: the next frame removes the copied node and builds one for these bones.
+            if !d.imported { c.body=built; return }
+            let old=d.body ?? return
+            for i:u64 in 0..from.len() {
+                if from[i].id()!=old.id() { continue }
+                let body=to[i]
+                c.imported=true
+                c.dirty=false
+                c.body=.Some(body)
+                c.effective=d.effective
+                c.sharedMesh=d.sharedMesh
+                // The levels of the geometry: the copy starts from the whole mesh and is selected as an object of its own.
+                c.levels=d.levels
+                if d.levels.id!=0 {
+                    body.setGeometry(d.levels.geometry)
+                    renderTrackSkin(copy.id,holder.id)
+                }
+                // A script read the bones: the copy writes its own Transforms to its own joints.
+                if d.joints.len()==0 { return }
+                c.joints=body.skeleton().bones().clone()
+                for k:u64 in 0..d.nodes.len() {
+                    for n:u64 in 0..from.len() {
+                        if from[n].id()==d.nodes[k].id() { c.nodes.push(to[n]); c.above.push(Transform { id:remap(pairs,d.above[k].id) }) }
+                    }
+                }
+                let player=Animator { id:holder.transform().parent().gameObject().GetComponent(18).id }
+                if player.id!=0 { player.record().edit { p => p.exposed.push(copy) } }
+                return
+            }
+        } }
+    }
 }
 pub fn AnimationClip.name(c:AnimationClip) -> str { c.record().edit { d => d.name.clone() } }
 pub fn AnimationClip.setName(c:AnimationClip,value:str) { c.record().edit { d => d.name=value.clone() } }
@@ -233,14 +305,18 @@ fn exposeBones(r:SkinnedMeshRenderer) {
         readJoint(joints[i],bones[i])
     }
     r.record().edit { d => d.rootBone=root }
+    // A skin that left its character has no Animator to follow.
+    if parent.id==0 { return }
     let player=Animator { id:parent.gameObject().GetComponent(18).id }
-    player.record().edit { d => d.exposed.push(r) }
+    if player.id!=0 { player.record().edit { d => d.exposed.push(r) } }
 }
 fn syncBones(r:SkinnedMeshRenderer,write:bool) {
     r.record().edit { d =>
         for i:u64 in 0..d.joints.len() {
             let b=d.bones[i]
             let j=d.joints[i]
+            // A bone can be destroyed while a skin that left its character lives. Its joint stays where it is.
+            if !alive(b.id) { continue }
             if !write { readJoint(j,b); continue }
             if !b.hasChanged() { continue }
             let p=b.localPosition()

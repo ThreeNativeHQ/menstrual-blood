@@ -1,6 +1,7 @@
 # PRD-039 — Touch controls: gestures, text field, joystick and vibration
 
 **Status:** NOT STARTED
+**Release:** [v0.4.0](../../releases/v0.4.0.md)
 **Priority:** P2 — AC-1 to AC-7 are open: a phone game has no text field, no joystick and no vibration today.
 **Complexity:** 7 (HIGH)
 **Owner:** João

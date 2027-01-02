@@ -5,7 +5,7 @@
 **Complexity:** 8 (HIGH)
 **Owner:** João
 **Depends on:** PRD-002, PRD-003
-**Lane:** Astra 6.3 medium. Follow the [lane rules](../../../ROADMAP.md#lane-rules).
+**Lane:** Astra 6.3 medium. Follow the [lane rules](../../releases/v1.0.0.md#lane-rules).
 **Work list:** [every member, with its Unity parameters](../../api/PRD-004.md)
 
 ## Context

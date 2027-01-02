@@ -1,0 +1,908 @@
+// A copy of a character in the scene draws, has a skeleton of its own and plays.
+namespace assetcase
+
+// One frame of the player, and the triangles that its camera drew.
+fn shown(mut player:UnityEngine.Player,mut time:Vec<f64>) -> i32 {
+    time[0]+=100.0
+    ThreeBlood.renderer().edit { r => r.info.autoReset=false; r.info.reset() }
+    player.frame(time[0])
+    let commands:Vec<u32> = Vec.filled(262144,0u32)
+    let _=player.flush(mut commands.view_of_mut())
+    ThreeBlood.renderer().edit { r => r.info.render.triangles.to_i32() }
+}
+// The pose of the skeleton that the renderer draws, not of its Transforms.
+fn pose(g:GameObject) -> f64 {
+    let sum=0.0
+    let node=(Renderer { id:g.GetComponent<Animator>().id }).node()
+    node.traverse { body =>
+        if !body.isSkinnedMesh() { return }
+        let k=1.0
+        for bone in body.skeleton().bones() {
+            let q=bone.quaternion().get()
+            sum+=k*(q.x+2.0*q.y+3.0*q.z)
+            k+=1.0
+        }
+    }
+    sum
+}
+fn bonesOf(g:GameObject) -> Vec<Transform> { g.GetComponentsInChildren<SkinnedMeshRenderer>(true)[0].bones }
+fn own(g:GameObject) -> bool {
+    let bones=bonesOf(g)
+    let all=bones.len()>0
+    for bone in bones { all=all && bone.IsChildOf(g.transform) }
+    all
+}
+fn at(g:GameObject,x:f32) -> GameObject { g.transform.position=Vector3.new(x,0.0,0.0); g }
+
+// A GameObject with a skin that a script made: a quad on one bone.
+fn skinned() -> GameObject {
+    let original=GameObject.new("flag")
+    let bone=GameObject.new("bone").transform
+    bone.SetParent(original.transform,false)
+    let mesh=Mesh.new()
+    let points:Vec<Vector3> = [Vector3.new(0.0,0.0,0.0),Vector3.new(0.0,1.0,0.0),Vector3.new(1.0,1.0,0.0),Vector3.new(1.0,0.0,0.0)]
+    let triangles:Vec<i32> = [0,1,2,0,2,3]
+    let weights:Vec<BoneWeight> = []
+    for i:u64 in 0..4 { weights.push(BoneWeight { weight0:1.0f32 }) }
+    let poses:Vec<Matrix4x4> = [Matrix4x4.identity()]
+    mesh.vertices=points.view_of()
+    mesh.triangles=triangles.view_of()
+    mesh.boneWeights=weights.view_of()
+    mesh.bindposes=poses.view_of()
+    let skin=original.AddComponent<SkinnedMeshRenderer>()
+    let bones:Vec<Transform> = [bone]
+    skin.bones=bones.view_of()
+    skin.rootBone=bone
+    skin.sharedMesh=mesh
+    original
+}
+
+// A skin that a script made: the copy uses its own bone and has no second mesh.
+@export("flag") pub fn flag() -> u64 {
+    let out:Vec<str> = []
+    let player=UnityEngine.Player.new(640.0,360.0)
+    let camera=GameObject.new("Camera")
+    let _=camera.AddComponent<Camera>()
+    camera.transform.position=Vector3.new(0.0,0.0,-6.0)
+    let time:Vec<f64> = [0.0]
+    let original=skinned()
+    original.SetActive(false)
+    let empty=shown(player,mut time)
+    original.SetActive(true)
+    let _=shown(player,mut time)
+    let one=shown(player,mut time)-empty
+    let copy=Object.Instantiate(original)
+    let _=shown(player,mut time)
+    let two=shown(player,mut time)-empty
+    let other=copy.GetComponent<SkinnedMeshRenderer>()
+    put(mut out,"drawn",[n(one),n(two)])
+    put(mut out,"own",[b(other.bones[0].IsChildOf(copy.transform)),b(other.rootBone.IsChildOf(copy.transform))])
+    object(out)
+}
+
+@export("copies") pub fn copies() -> u64 {
+    let out:Vec<str> = []
+    let player=UnityEngine.Player.new(640.0,360.0)
+    let camera=GameObject.new("Camera")
+    let _=camera.AddComponent<Camera>()
+    camera.transform.position=Vector3.new(0.0,1.0,-12.0)
+    let time:Vec<f64> = [0.0]
+    for name in ["mannequin","warden"] {
+        let prefab=Resources.Load<GameObject>("models/$name")
+        let clip=if name=="warden" { "Run" } else { "Walk_Loop" }
+        let empty=shown(player,mut time)
+        let hero=Object.Instantiate(prefab)
+        let one=shown(player,mut time)-empty
+        let copy=at(Object.Instantiate(hero),2.0)
+        let two=shown(player,mut time)-empty
+        let second=at(Object.Instantiate(copy),-2.0)
+        let three=shown(player,mut time)-empty
+        put(mut out,"$name.drawn",[n(one),n(two),n(three)])
+        // Move one skeleton: the other one stays.
+        for g in [hero,copy,second] { g.GetComponent<Animator>().enabled=false }
+        let mine=bonesOf(hero)
+        let theirs=bonesOf(copy)
+        let _=shown(player,mut time)
+        let a=pose(hero)
+        let c=pose(copy)
+        let k=mine.len()/2
+        mine[k].Rotate(0.0,0.0,40.0)
+        let _=shown(player,mut time)
+        put(mut out,"$name.bones",[b(own(hero) && own(copy) && own(second)),b(mine.len()==theirs.len() && mine[k]!=theirs[k]),b(pose(hero)!=a),b(pose(copy)==c)])
+        let d=pose(copy)
+        copy.GetComponent<Animator>().enabled=true
+        copy.GetComponent<Animator>().Play(clip,0,0.25)
+        let _=shown(player,mut time)
+        let _=shown(player,mut time)
+        let e=pose(copy)
+        Object.DestroyImmediate(hero)
+        let left=shown(player,mut time)-empty
+        let _=shown(player,mut time)
+        put(mut out,"$name.plays",[b(e!=d),b(pose(copy)!=e),n(left)])
+        // As in Unity, the copy of an inactive object is inactive.
+        copy.SetActive(false)
+        let off=Object.Instantiate(copy)
+        let hidden=shown(player,mut time)-empty
+        let was=off.activeSelf
+        let _=at(off,4.0)
+        off.SetActive(true)
+        let on=shown(player,mut time)-empty
+        let f=pose(off)
+        let _=shown(player,mut time)
+        put(mut out,"$name.inactive",[b(was),n(hidden),n(on),b(own(off)),b(pose(off)!=f)])
+        for g in [copy,second,off] { Object.DestroyImmediate(g) }
+        put(mut out,"$name.gone",[n(shown(player,mut time)-empty)])
+    }
+    object(out)
+}
+
+fn cube() -> GameObject { GameObject.CreatePrimitive(PrimitiveType.Cube) }
+fn enable(g:GameObject,value:bool) { for r in g.GetComponentsInChildren<Renderer>(true) { r.enabled=value } }
+fn enabled(g:GameObject) -> i32 {
+    let count=0
+    for r in g.GetComponentsInChildren<Renderer>(true) { if r.enabled { count+=1 } }
+    count
+}
+
+// A renderer that is disabled in the original is disabled in the copy.
+@export("disabled") pub fn disabled() -> u64 {
+    let out:Vec<str> = []
+    let player=UnityEngine.Player.new(640.0,360.0)
+    let camera=GameObject.new("Camera")
+    let _=camera.AddComponent<Camera>()
+    camera.transform.position=Vector3.new(0.0,1.0,-12.0)
+    let time:Vec<f64> = [0.0]
+    let empty=shown(player,mut time)
+    for kind in ["character","skin","mesh"] {
+        let original=if kind=="skin" { skinned() } else if kind=="mesh" { cube() } else {
+            let hero=Object.Instantiate(Resources.Load<GameObject>("models/mannequin"))
+            let weapon=cube()
+            weapon.transform.SetParent(bonesOf(hero)[0],false)
+            hero
+        }
+        let _=shown(player,mut time)
+        let all=shown(player,mut time)-empty
+        enable(original,false)
+        let _=shown(player,mut time)
+        let copy=Object.Instantiate(original)
+        let _=shown(player,mut time)
+        let _=at(copy,2.0)
+        let hidden=shown(player,mut time)-empty
+        let was=enabled(copy)
+        enable(copy,true)
+        let on=shown(player,mut time)-empty
+        put(mut out,kind,[b(all>0),n(hidden),n(was),b(on==all),n(enabled(original))])
+        Object.DestroyImmediate(original)
+        Object.DestroyImmediate(copy)
+    }
+    object(out)
+}
+
+fn first(g:GameObject) -> Renderer { g.GetComponentsInChildren<Renderer>(true)[0] }
+fn tone(r:Renderer,value:Color,indexed:Color) {
+    let block=MaterialPropertyBlock.new()
+    block.SetColor("_Color",value)
+    r.SetPropertyBlock(block)
+    block.SetColor("_Color",indexed)
+    r.SetPropertyBlock(block,0)
+}
+fn tint(r:Renderer,index:i32) -> Color {
+    let block=MaterialPropertyBlock.new()
+    if index<0 { r.GetPropertyBlock(block) } else { r.GetPropertyBlock(block,index) }
+    block.GetColor("_Color")
+}
+// Which material the node draws: the shared one, or the one that this renderer tinted with its block.
+fn worn(r:Renderer) -> str {
+    let node=if (Component { id:r.id }).isType(87) {
+        (SkinnedMeshRenderer { id:r.id }.record().edit { d => d.body }) ?? return "none"
+    } else { r.node() }
+    let binding=r.binding()
+    if node.material()==binding.shared.row().node { "shared" }
+    else if binding.tinted.id!=0 && node.material()==binding.tinted.row().node { "tinted" }
+    else { "other" }
+}
+
+// A copy shares the materials, and no property block, tint or material instance.
+@export("materials") pub fn materials() -> u64 {
+    let out:Vec<str> = []
+    let player=UnityEngine.Player.new(640.0,360.0)
+    let camera=GameObject.new("Camera")
+    let _=camera.AddComponent<Camera>()
+    camera.transform.position=Vector3.new(0.0,1.0,-12.0)
+    let time:Vec<f64> = [0.0]
+    for kind in ["mesh","skin","character"] {
+        let original=if kind=="skin" { skinned() } else if kind=="mesh" { GameObject.CreatePrimitive(PrimitiveType.Quad) }
+            else { Object.Instantiate(Resources.Load<GameObject>("models/mannequin")) }
+        let asset=Material.new(Shader.Find("Standard"))
+        let mine=first(original)
+        mine.sharedMaterial=asset
+        let _=shown(player,mut time)
+        tone(mine,Color.red,Color.blue)
+        let _=shown(player,mut time)
+        let copy=at(Object.Instantiate(original),2.0)
+        let _=shown(player,mut time)
+        let theirs=first(copy)
+        put(mut out,"$kind.copy",[b(theirs.HasPropertyBlock()),b(theirs.sharedMaterial==asset),q(worn(theirs))])
+        tone(theirs,Color.green,Color.green)
+        let _=shown(player,mut time)
+        put(mut out,"$kind.original",[b(tint(mine,-1)==Color.red),b(tint(mine,0)==Color.blue),b(mine.binding().tinted.color==Color.blue),q(worn(mine)),b(mine.sharedMaterial==asset)])
+        put(mut out,"$kind.changed",[b(tint(theirs,-1)==Color.green),b(theirs.binding().tinted.color==Color.green),q(worn(theirs))])
+        Object.DestroyImmediate(original)
+        Object.DestroyImmediate(copy)
+    }
+    // Renderer.material makes an instance for one renderer (measured, test/golden/copies).
+    let original=GameObject.CreatePrimitive(PrimitiveType.Quad)
+    let instance=first(original).material
+    instance.color=Color.red
+    let copy=Object.Instantiate(original)
+    let theirs=first(copy)
+    let shares=theirs.sharedMaterial==instance
+    let own=theirs.material
+    own.color=Color.green
+    put(mut out,"instance",[b(shares),b(own==instance),b(theirs.sharedMaterial==own),b(first(original).sharedMaterial==instance),b(instance.color==Color.red)])
+    // Two materials: the copy gets a list of its own, and the original keeps its own.
+    let pair=GameObject.CreatePrimitive(PrimitiveType.Cube)
+    let two:Vec<Material> = [Material.new(Shader.Find("Standard")),Material.new(Shader.Find("Standard"))]
+    first(pair).sharedMaterials=two.view_of()
+    let empty=shown(player,mut time)
+    let second=at(Object.Instantiate(pair),3.0)
+    let both=shown(player,mut time)
+    let swapped:Vec<Material> = [two[1],two[0]]
+    first(second).sharedMaterials=swapped.view_of()
+    let kept=first(pair).sharedMaterials
+    put(mut out,"list",[b(kept[0]==two[0] && kept[1]==two[1]),b(shown(player,mut time)==both && both>empty)])
+    // The text of a TextMesh is the copy's own, and so is the mesh that draws it.
+    let sign=GameObject.new("sign").AddComponent<TextMesh>()
+    sign.text="original"
+    let _=textMeshMesh(sign)
+    let words=Object.Instantiate(sign.gameObject).GetComponent<TextMesh>()
+    let kept=words.text=="original"
+    words.text="copy"
+    put(mut out,"text",[b(kept),b(sign.text=="original"),b(textMeshMesh(sign)!=textMeshMesh(words))])
+    object(out)
+}
+
+// A realtime probe renders into a cube of its own: the copy does not write into the cube of the original.
+@export("probe") pub fn probe() -> u64 {
+    let out:Vec<str> = []
+    let player=UnityEngine.Player.new(640.0,360.0)
+    let camera=GameObject.new("Camera")
+    let _=camera.AddComponent<Camera>()
+    let time:Vec<f64> = [0.0]
+    let original=GameObject.new("probe").AddComponent<ReflectionProbe>()
+    original.mode=Rendering.ReflectionProbeMode.Realtime
+    let _=shown(player,mut time)
+    let copy=Object.Instantiate(original.gameObject).GetComponent<ReflectionProbe>()
+    let _=shown(player,mut time)
+    let _=shown(player,mut time)
+    put(mut out,"probe",[b(original.realtimeTexture!=RenderTexture {}),b(copy.realtimeTexture!=RenderTexture {}),b(copy.realtimeTexture!=original.realtimeTexture)])
+    object(out)
+}
+
+// A copy of a collider or a camera changes none of the values of the original (measured, test/golden/copies).
+@export("others") pub fn others() -> u64 {
+    let out:Vec<str> = []
+    let ball=GameObject.CreatePrimitive(PrimitiveType.Sphere)
+    let collider=ball.GetComponent<Collider>()
+    let mine=collider.material
+    mine.bounciness=0.25
+    let other=Object.Instantiate(ball).GetComponent<Collider>()
+    let shares=other.sharedMaterial==mine
+    let own=other.material
+    own.bounciness=0.75
+    put(mut out,"surface",[b(shares),b(own==mine),b(collider.sharedMaterial==mine),b(mine.bounciness==0.25f32)])
+    let camera=GameObject.new("eye").AddComponent<Camera>()
+    let far:Vec<f32> = Vec.filled(32,0.0f32)
+    far[3]=7.0f32
+    camera.layerCullDistances=far.view_of()
+    let buffer=Rendering.CommandBuffer.new()
+    camera.AddCommandBuffer(Rendering.CameraEvent.AfterEverything,buffer)
+    let second=Object.Instantiate(camera.gameObject).GetComponent<Camera>()
+    put(mut out,"camera",[b(second.layerCullDistances[3]==0.0f32),b(second.GetCommandBuffers(Rendering.CameraEvent.AfterEverything).len()==0)])
+    far[3]=9.0f32
+    second.layerCullDistances=far.view_of()
+    second.AddCommandBuffer(Rendering.CameraEvent.AfterEverything,buffer)
+    put(mut out,"cameraAfter",[b(camera.layerCullDistances[3]==7.0f32),b(camera.GetCommandBuffers(Rendering.CameraEvent.AfterEverything).len()==1)])
+    // A LODGroup of a copy has levels of its own, with the renderers of the copy (Unity remaps references).
+    let tree=GameObject.new("tree").AddComponent<LODGroup>()
+    let leaf=GameObject.CreatePrimitive(PrimitiveType.Quad)
+    leaf.transform.SetParent(tree.transform,false)
+    let renderers:Vec<Renderer> = [first(leaf)]
+    let levels:Vec<LOD> = [LOD.new(0.5f32,renderers.view_of())]
+    tree.SetLODs(levels.view_of())
+    let next=Object.Instantiate(tree.gameObject).GetComponent<LODGroup>()
+    let named=next.GetLODs()
+    let mine=named.len()==1 && named[0].renderers[0].transform.IsChildOf(next.transform)
+    let none:Vec<LOD> = []
+    next.SetLODs(none.view_of())
+    put(mut out,"lod",[b(mine),b(tree.lodCount==1),b(tree.GetLODs()[0].renderers[0].transform.IsChildOf(tree.transform))])
+    object(out)
+}
+
+// One frame of the player. The same command memory each time, so that the frames add nothing.
+fn step(mut player:UnityEngine.Player,mut time:Vec<f64>,mut commands:Vec<u32>) -> i32 {
+    time[0]+=100.0
+    ThreeBlood.renderer().edit { r => r.info.autoReset=false; r.info.reset() }
+    player.frame(time[0])
+    let _=player.flush(mut commands.view_of_mut())
+    ThreeBlood.renderer().edit { r => r.info.render.triangles.to_i32() }
+}
+
+// A box of six groups, so that a material list draws it.
+fn boxed(shape:Mesh,material:Material) -> GameObject {
+    let g=GameObject.new("boxed")
+    g.AddComponent<MeshFilter>().sharedMesh=shape
+    g.AddComponent<MeshRenderer>().sharedMaterial=material
+    g
+}
+// A primitive without its collider: the physics tables grow for each collider and do not shrink (an older fault).
+fn bare(kind:PrimitiveType) -> GameObject {
+    let g=GameObject.CreatePrimitive(kind)
+    Object.DestroyImmediate(g.GetComponent<Collider>())
+    g
+}
+// `count` times Instantiate and Destroy of one original, a frame after each. The test compares the memory of runs with
+// more and fewer cycles. Then: the original still draws, and a copy draws after its original is gone.
+@export("spawn") pub fn spawn(kind:i32,count:i32) -> u64 {
+    let out:Vec<str> = []
+    let player=UnityEngine.Player.new(640.0,360.0)
+    let camera=GameObject.new("Camera")
+    let _=camera.AddComponent<Camera>()
+    camera.transform.position=Vector3.new(0.0,1.0,-12.0)
+    let commands:Vec<u32> = Vec.filled(262144,0u32)
+    let time:Vec<f64> = [0.0]
+    let empty=step(player,mut time,mut commands)
+    let prefab=Resources.Load<GameObject>("models/mannequin")
+    let original=if kind==1 { prefab }
+        else if kind==2 {
+            let g=bare(PrimitiveType.Cube)
+            let two:Vec<Material> = [Material.new(Shader.Find("Standard")),Material.new(Shader.Find("Standard"))]
+            first(g).sharedMaterials=two.view_of()
+            g
+        } else if kind==3 {
+            let g=GameObject.new("tree")
+            let leaf=bare(PrimitiveType.Quad)
+            leaf.transform.SetParent(g.transform,false)
+            let renderers:Vec<Renderer> = [first(leaf)]
+            let levels:Vec<LOD> = [LOD.new(0.01f32,renderers.view_of())]
+            g.AddComponent<LODGroup>().SetLODs(levels.view_of())
+            g
+        } else if kind==4 {
+            let g=bare(PrimitiveType.Quad)
+            tone(first(g),Color.red,Color.blue)
+            g
+        } else if kind==5 {
+            let eye=GameObject.new("eye")
+            eye.AddComponent<Camera>().depth=-1.0f32
+            eye
+        } else { Object.Instantiate(prefab) }
+    // One block for all copies: a block that a script makes has no owner that frees it.
+    let green=MaterialPropertyBlock.new()
+    green.SetColor("_Color",Color.green)
+    for i in 0..count {
+        let copy=Object.Instantiate(original)
+        if kind==4 { first(copy).SetPropertyBlock(green); first(copy).SetPropertyBlock(green,0) }
+        let _=step(player,mut time,mut commands)
+        // Kind 6: the skin leaves the rig, and stays when the rig is gone.
+        if kind==6 {
+            let skin=copy.GetComponentsInChildren<SkinnedMeshRenderer>(true)[0].gameObject
+            skin.transform.SetParent(Transform {},false)
+            Object.DestroyImmediate(copy)
+            let _=step(player,mut time,mut commands)
+            // A change on the renderer that stays reaches no node of the rig that is gone.
+            let stays=skin.GetComponent<SkinnedMeshRenderer>()
+            stays.sharedMaterial=stays.sharedMaterial
+            Object.DestroyImmediate(skin)
+        } else { Object.DestroyImmediate(copy) }
+        let _=step(player,mut time,mut commands)
+    }
+    let memory=ThreeBlood.renderer().edit { r => r.info.memory }
+    let parent=Object.Instantiate(original)
+    let child=Object.Instantiate(parent)
+    let _=at(child,3.0)
+    let _=step(player,mut time,mut commands)
+    let three=step(player,mut time,mut commands)-empty
+    Object.DestroyImmediate(parent)
+    let _=step(player,mut time,mut commands)
+    let two=step(player,mut time,mut commands)-empty
+    let plays=true
+    if kind<2 || kind==6 {
+        let before=pose(child)
+        child.GetComponent<Animator>().Play("Walk_Loop",0,0.25)
+        let _=step(player,mut time,mut commands)
+        let _=step(player,mut time,mut commands)
+        plays=pose(child)!=before
+    }
+    Object.DestroyImmediate(child)
+    let _=step(player,mut time,mut commands)
+    let one=step(player,mut time,mut commands)-empty
+    put(mut out,"drawn",[n(three),n(two),n(one)])
+    put(mut out,"plays",[b(plays)])
+    put(mut out,"memory",[n(memory.geometries.to_i32()),n(memory.programs.to_i32())])
+    object(out)
+}
+
+// What a game holds of an object stays usable after Destroy, as docs/threeblood.md says: its own meshes under a node of
+// the engine, and a node that the bridge gave.
+@export("held") pub fn held(case:i32) -> u64 {
+    let out:Vec<str> = []
+    let player=UnityEngine.Player.new(640.0,360.0)
+    let camera=GameObject.new("Camera")
+    let _=camera.AddComponent<Camera>()
+    camera.transform.position=Vector3.new(0.0,1.0,-12.0)
+    let commands:Vec<u32> = Vec.filled(262144,0u32)
+    let time:Vec<f64> = [0.0]
+    let empty=step(player,mut time,mut commands)
+    let mine=three.Mesh.new(three.BoxGeometry.new(1.0,1.0,1.0), .Some(three.MeshBasicMaterial.new()))
+    // Case 0: a child under Renderer.object3D(). Case 1: a child under a bone that a search of the scene found.
+    if case<2 {
+        let owner=if case==0 { bare(PrimitiveType.Quad) } else { Object.Instantiate(Resources.Load<GameObject>("models/mannequin")) }
+        let _=step(player,mut time,mut commands)
+        if case==0 { let _=first(owner).object3D().add(mine) } else {
+            let bone:Option<three.Object3D> = .None
+            ThreeBlood.scene().traverseVisible { node => if bone is .None && node.isBone() { bone=.Some(node) } }
+            if bone is .Some(node) { let _=node.add(mine) }
+        }
+        let _=step(player,mut time,mut commands)
+        Object.DestroyImmediate(owner)
+        let _=step(player,mut time,mut commands)
+        put(mut out,"gone",[n(step(player,mut time,mut commands)-empty)])
+        let _=mine.removeFromParent()
+        let _=GameObject.new("other").object3D().add(mine)
+        let _=step(player,mut time,mut commands)
+        put(mut out,"moved",[n(step(player,mut time,mut commands)-empty)])
+    }
+    // Case 2: handles that the bridge gave, read after Destroy.
+    if case==2 {
+        let owner=bare(PrimitiveType.Quad)
+        let eye=GameObject.new("eye")
+        let lens=eye.AddComponent<Camera>()
+        lens.depth=-1.0f32
+        let node=first(owner).object3D()
+        let view=lens.object3D()
+        let _=step(player,mut time,mut commands)
+        Object.DestroyImmediate(owner)
+        Object.DestroyImmediate(eye)
+        let _=step(player,mut time,mut commands)
+        let _=step(player,mut time,mut commands)
+        put(mut out,"kept",[b(node.visible()),b(node.position().get().x==0.0),b(view.visible()),b(view.isPerspectiveCamera()),b(node.parent() is .None)])
+    }
+    // Case 3: CopyFrom, then the source is destroyed: the other camera keeps tables and a rig of its own.
+    if case==3 {
+        let source=GameObject.new("source").AddComponent<Camera>()
+        let into=GameObject.new("into").AddComponent<Camera>()
+        source.depth=-1.0f32
+        let buffer=Rendering.CommandBuffer.new()
+        source.AddCommandBuffer(Rendering.CameraEvent.AfterEverything,buffer)
+        let cube=RenderTexture.new(16,16,16)
+        cube.setDimension(4)
+        let first=source.RenderToCubemap(cube)
+        // As the camera that Unity copied into: two buffers of its own.
+        let own=Rendering.CommandBuffer.new()
+        into.AddCommandBuffer(Rendering.CameraEvent.AfterEverything,own)
+        into.AddCommandBuffer(Rendering.CameraEvent.AfterEverything,own)
+        into.CopyFrom(source)
+        let _=step(player,mut time,mut commands)
+        let taken=into.GetCommandBuffers(Rendering.CameraEvent.AfterEverything).len()
+        Object.DestroyImmediate(source.gameObject)
+        let _=step(player,mut time,mut commands)
+        into.AddCommandBuffer(Rendering.CameraEvent.AfterEverything,buffer)
+        let second=into.RenderToCubemap(cube)
+        let _=step(player,mut time,mut commands)
+        put(mut out,"copied",[n(taken.to_i32()),n(into.GetCommandBuffers(Rendering.CameraEvent.AfterEverything).len().to_i32()),b(first && second)])
+    }
+    // Case 4: the bridge callbacks destroy the camera that draws.
+    if case==4 {
+        let _=bare(PrimitiveType.Cube)
+        for name in ["before","after"] {
+            let victim=GameObject.new(name)
+            victim.transform.position=Vector3.new(0.0,1.0,-12.0)
+            victim.AddComponent<Camera>().depth=-1.0f32
+        }
+        ThreeBlood.onBeforeRender(dropBefore)
+        ThreeBlood.onAfterRender(dropAfter)
+        let _=step(player,mut time,mut commands)
+        put(mut out,"drawn",[n(step(player,mut time,mut commands)-empty),n(Camera.allCameras().len().to_i32())])
+    }
+    // Case 5: only the MeshRenderer is destroyed. Then the object gets a new one.
+    if case==5 {
+        let box=bare(PrimitiveType.Cube)
+        let paint=first(box).sharedMaterial
+        tone(first(box),Color.red,Color.blue)
+        let _=step(player,mut time,mut commands)
+        put(mut out,"with",[n(step(player,mut time,mut commands)-empty)])
+        Object.DestroyImmediate(box.GetComponent<MeshRenderer>())
+        let _=step(player,mut time,mut commands)
+        put(mut out,"without",[n(step(player,mut time,mut commands)-empty)])
+        box.AddComponent<MeshRenderer>().sharedMaterial=paint
+        let _=step(player,mut time,mut commands)
+        put(mut out,"again",[n(step(player,mut time,mut commands)-empty),b(tint(first(box),-1).r==0.0f32)])
+    }
+    // Case 6: a material list of Material.fromNode is an asset. Two meshes use it; one goes, one changes.
+    if case==6 {
+        let plain=three.MeshBasicMaterial.new()
+        let items:Vec<three.Material> = [plain,plain,plain,plain,plain,plain]
+        let asset=Material.fromNode(three.Material.list(items))
+        let shape=Mesh.fromGeometry(three.BoxGeometry.new(1.0,1.0,1.0))
+        let gone=boxed(shape,asset)
+        let changed=boxed(shape,asset)
+        let _=boxed(shape,asset)
+        let _=step(player,mut time,mut commands)
+        Object.DestroyImmediate(gone)
+        first(changed).sharedMaterial=Material.new(Shader.Find("Standard"))
+        let _=step(player,mut time,mut commands)
+        let _=boxed(shape,asset)
+        let _=step(player,mut time,mut commands)
+        put(mut out,"list",[b(asset.node().isMaterialList()),n(step(player,mut time,mut commands)-empty)])
+    }
+    // Case 7: a skin renderer of a character that lives is destroyed after a script read its bones.
+    if case==7 {
+        let character=Object.Instantiate(Resources.Load<GameObject>("models/mannequin"))
+        let skin=character.GetComponentsInChildren<SkinnedMeshRenderer>(true)[0]
+        let bones=skin.bones.len()
+        let _=step(player,mut time,mut commands)
+        Object.DestroyImmediate(skin)
+        let _=step(player,mut time,mut commands)
+        put(mut out,"lives",[b(bones>0),n(step(player,mut time,mut commands)-empty)])
+    }
+    // Case 8: the only camera is destroyed while it draws.
+    if case==8 {
+        Object.DestroyImmediate(camera)
+        let victim=GameObject.new("before")
+        victim.AddComponent<Camera>()
+        ThreeBlood.onBeforeRender(dropBefore)
+        let _=step(player,mut time,mut commands)
+        // An immediate draw reads the camera that is current.
+        Graphics.DrawMeshNow(Mesh.fromGeometry(three.BoxGeometry.new(1.0,1.0,1.0)),Matrix4x4.identity())
+        put(mut out,"current",[b(Camera.current()==Camera {}),n(Camera.allCameras().len().to_i32())])
+    }
+    // Cases 14 to 17: the camera is destroyed in onPreCull, onPreRender, onPostRender, or in onPreCull of Render().
+    if case>=14 && case<=17 {
+        Object.DestroyImmediate(camera)
+        let victim=GameObject.new("before")
+        let eye=victim.AddComponent<Camera>()
+        if case==17 { Camera.setOnPreCull(.Some(dropBefore)); eye.Render() }
+        if case==14 { Camera.setOnPreCull(.Some(dropBefore)) }
+        if case==15 { Camera.setOnPreRender(.Some(dropBefore)) }
+        if case==16 { Camera.setOnPostRender(.Some(dropBefore)) }
+        let _=step(player,mut time,mut commands)
+        Graphics.DrawMeshNow(Mesh.fromGeometry(three.BoxGeometry.new(1.0,1.0,1.0)),Matrix4x4.identity())
+        put(mut out,"callback",[b(Camera.current()==Camera {}),n(Camera.allCameras().len().to_i32())])
+    }
+    // Case 18: a tinted skin renderer goes, and another renderer takes a tint of the same shader.
+    if case==18 {
+        let character=Object.Instantiate(Resources.Load<GameObject>("models/mannequin"))
+        let skin=character.GetComponentsInChildren<SkinnedMeshRenderer>(true)[0]
+        let shared=skin.sharedMaterial
+        tone(first(skin.gameObject),Color.red,Color.red)
+        let _=step(player,mut time,mut commands)
+        let all=step(player,mut time,mut commands)-empty
+        let body=SkinnedMeshRenderer { id:skin.id }.record().edit { d => d.body }
+        let mine=(skin.sharedMesh.triangles.len()/3).to_i32()
+        Object.DestroyImmediate(skin)
+        let _=step(player,mut time,mut commands)
+        let left=step(player,mut time,mut commands)-empty
+        let other=at(bare(PrimitiveType.Cube),3.0)
+        first(other).sharedMaterial=shared
+        tone(first(other),Color.green,Color.green)
+        let _=step(player,mut time,mut commands)
+        let plain=if body is .Some(node) { node.material()==shared.row().node } else { false }
+        put(mut out,"skin",[b(plain),b(mine>0),b(left==all-mine),n(step(player,mut time,mut commands)-empty-left)])
+    }
+    // Cases 21 and 22: a tinted skin goes with its GameObject (21) or alone (22). Another renderer takes a tint, then
+    // the rig is copied. The skin is in neither, also after a new skin renderer on the copy.
+    if case==21 || case==22 {
+        let character=Object.Instantiate(Resources.Load<GameObject>("models/mannequin"))
+        let skin=character.GetComponentsInChildren<SkinnedMeshRenderer>(true)[0]
+        let shared=skin.sharedMaterial
+        let name=skin.gameObject.name
+        tone(first(skin.gameObject),Color.red,Color.red)
+        let _=step(player,mut time,mut commands)
+        let all=step(player,mut time,mut commands)-empty
+        let body=SkinnedMeshRenderer { id:skin.id }.record().edit { d => d.body }
+        let mine=(skin.sharedMesh.triangles.len()/3).to_i32()
+        if case==21 { Object.DestroyImmediate(skin.gameObject) } else { Object.DestroyImmediate(skin) }
+        let _=step(player,mut time,mut commands)
+        let left=step(player,mut time,mut commands)-empty
+        let other=at(bare(PrimitiveType.Cube),3.0)
+        first(other).sharedMaterial=shared
+        tone(first(other),Color.green,Color.green)
+        let _=step(player,mut time,mut commands)
+        let plain=if body is .Some(node) { node.material()==shared.row().node } else { false }
+        let added=step(player,mut time,mut commands)-empty-left
+        Object.DestroyImmediate(other)
+        let copy=at(Object.Instantiate(character),3.0)
+        let _=step(player,mut time,mut commands)
+        let both=step(player,mut time,mut commands)-empty
+        let holder=copy.transform.Find(name)
+        if (holder!=Transform {}) {
+            holder.gameObject.AddComponent<SkinnedMeshRenderer>().sharedMaterial=shared
+            let _=step(player,mut time,mut commands)
+        }
+        put(mut out,"skin",[b(plain),b(mine>0 && left==all-mine),n(added),b(both==left*2),b(step(player,mut time,mut commands)-empty==both)])
+    }
+    // Case 23: a tinted skin of character A is moved under character B, then B is destroyed. The body stays in the
+    // rig of A, which lives: it is hidden, and another renderer that takes the tint does not change it.
+    if case==23 {
+        let a=Object.Instantiate(Resources.Load<GameObject>("models/mannequin"))
+        let _=step(player,mut time,mut commands)
+        let one=step(player,mut time,mut commands)-empty
+        let host=at(Object.Instantiate(Resources.Load<GameObject>("models/mannequin")),3.0)
+        let skin=a.GetComponentsInChildren<SkinnedMeshRenderer>(true)[0]
+        let shared=skin.sharedMaterial
+        tone(first(skin.gameObject),Color.red,Color.red)
+        skin.transform.SetParent(host.transform,false)
+        let _=step(player,mut time,mut commands)
+        let body=SkinnedMeshRenderer { id:skin.id }.record().edit { d => d.body }
+        let mine=(skin.sharedMesh.triangles.len()/3).to_i32()
+        Object.DestroyImmediate(host)
+        let _=step(player,mut time,mut commands)
+        let left=step(player,mut time,mut commands)-empty
+        let other=at(bare(PrimitiveType.Cube),3.0)
+        first(other).sharedMaterial=shared
+        tone(first(other),Color.green,Color.green)
+        let _=step(player,mut time,mut commands)
+        let plain=if body is .Some(node) { node.material()==shared.row().node } else { false }
+        put(mut out,"skin",[b(plain),b(mine>0 && left==one-mine),n(step(player,mut time,mut commands)-empty-left)])
+    }
+    // Case 19: a copy of a mesh and of a text whose MeshRenderer was destroyed draws nothing. Then each takes a new one.
+    if case==19 {
+        let cube=bare(PrimitiveType.Cube)
+        let words=GameObject.new("words").AddComponent<TextMesh>()
+        words.text="original"
+        let _=step(player,mut time,mut commands)
+        Object.DestroyImmediate(cube.GetComponent<MeshRenderer>())
+        Object.DestroyImmediate(words.gameObject.GetComponent<MeshRenderer>())
+        let copy=Object.Instantiate(cube)
+        let _=Object.Instantiate(words.gameObject)
+        let _=at(copy,3.0)
+        let _=step(player,mut time,mut commands)
+        let bare=step(player,mut time,mut commands)-empty
+        let paint=Material.new(Shader.Find("Standard"))
+        cube.AddComponent<MeshRenderer>().sharedMaterial=paint
+        copy.AddComponent<MeshRenderer>().sharedMaterial=paint
+        let _=step(player,mut time,mut commands)
+        put(mut out,"mesh",[n(bare),n(step(player,mut time,mut commands)-empty)])
+    }
+    // Case 20: a skin that a script built: its renderer goes, and a copy of it has none.
+    if case==20 {
+        let flag=skinned()
+        let _=step(player,mut time,mut commands)
+        let before=step(player,mut time,mut commands)-empty
+        Object.DestroyImmediate(flag.GetComponentsInChildren<SkinnedMeshRenderer>(true)[0])
+        let _=step(player,mut time,mut commands)
+        let gone=step(player,mut time,mut commands)-empty
+        let _=Object.Instantiate(flag)
+        let _=step(player,mut time,mut commands)
+        put(mut out,"made",[n(before),n(gone),n(step(player,mut time,mut commands)-empty)])
+    }
+    // Case 9: what the game added under a bone is not in a copy.
+    if case==9 {
+        let character=Object.Instantiate(Resources.Load<GameObject>("models/mannequin"))
+        let _=step(player,mut time,mut commands)
+        let bone:Option<three.Object3D> = .None
+        ThreeBlood.scene().traverseVisible { node => if bone is .None && node.isBone() { bone=.Some(node) } }
+        if bone is .Some(node) { let _=node.add(three.Mesh.new(three.BoxGeometry.new(1.0,1.0,1.0), .Some(three.MeshBasicMaterial.new()))) }
+        let _=step(player,mut time,mut commands)
+        let before=step(player,mut time,mut commands)-empty
+        let _=Object.Instantiate(character)
+        let _=step(player,mut time,mut commands)
+        put(mut out,"copy",[n(before),n(step(player,mut time,mut commands)-empty-before)])
+    }
+    // Case 10: a copy of one skin object, without its character.
+    if case==10 {
+        let character=Object.Instantiate(Resources.Load<GameObject>("models/mannequin"))
+        let skin=character.GetComponentsInChildren<SkinnedMeshRenderer>(true)[0]
+        let _=step(player,mut time,mut commands)
+        let _=Object.Instantiate(skin.gameObject)
+        let _=step(player,mut time,mut commands)
+        put(mut out,"alone",[b(step(player,mut time,mut commands)>empty)])
+    }
+    // Case 12: a copy of a skin object that left its character.
+    if case==12 {
+        let character=Object.Instantiate(Resources.Load<GameObject>("models/mannequin"))
+        let skin=character.GetComponentsInChildren<SkinnedMeshRenderer>(true)[0].gameObject
+        let _=step(player,mut time,mut commands)
+        skin.transform.SetParent(Transform {},false)
+        let _=step(player,mut time,mut commands)
+        let _=Object.Instantiate(skin)
+        let _=step(player,mut time,mut commands)
+        put(mut out,"left",[b(step(player,mut time,mut commands)>empty)])
+    }
+    // Case 13: a skin leaves its character, the character goes, and a script reads and copies the skin.
+    if case==13 {
+        let character=Object.Instantiate(Resources.Load<GameObject>("models/mannequin"))
+        let skin=character.GetComponentsInChildren<SkinnedMeshRenderer>(true)[0].gameObject
+        let _=step(player,mut time,mut commands)
+        // A script reads the bones while the character lives, so the skin holds Transforms that go with it.
+        let _=skin.GetComponent<SkinnedMeshRenderer>().bones.len()
+        skin.transform.SetParent(Transform {},false)
+        let _=step(player,mut time,mut commands)
+        Object.DestroyImmediate(character)
+        let _=step(player,mut time,mut commands)
+        let renderer=skin.GetComponent<SkinnedMeshRenderer>()
+        let _=renderer.bones.len()
+        let _=Object.Instantiate(skin)
+        let _=step(player,mut time,mut commands)
+        put(mut out,"orphan",[n(step(player,mut time,mut commands)-empty)])
+    }
+    // Case 11: a property block on the renderer of a text.
+    if case==11 {
+        let words=GameObject.new("words").AddComponent<TextMesh>()
+        words.text="original"
+        let _=step(player,mut time,mut commands)
+        let green=MaterialPropertyBlock.new()
+        green.SetColor("_Color",Color.green)
+        words.gameObject.GetComponent<MeshRenderer>().SetPropertyBlock(green)
+        let _=step(player,mut time,mut commands)
+        put(mut out,"words",[b(step(player,mut time,mut commands)>empty)])
+    }
+    object(out)
+}
+fn dropBefore(camera:Camera) { if camera.gameObject.name=="before" { Object.DestroyImmediate(camera.gameObject) } }
+fn dropAfter(camera:Camera) { if camera.gameObject.name=="after" { Object.DestroyImmediate(camera.gameObject) } }
+
+// Life and death: `steps` random steps of a game that spawns, changes and destroys, a frame after each, and then all
+// goes. Each of the `rounds` takes the same steps. `older` adds the steps that hit faults which main has too, and
+// that keep memory: a text (its canvas), a collider (its physics rows), GameObject.object3D() (its anchor) and a
+// skin that leaves its character (a copy of it is a skin that a script builds: its geometry copy stays).
+fn roll(count:u64) -> u64 { UnityEngine.Random.Range__Int32_Int32(0,count.to_i32()).to_u64() }
+struct Life {
+    older:bool,
+    prefab:GameObject,
+    cube:Mesh,
+    asset:Material,
+    paint:Material,
+    two:Vec<Material>,
+    green:MaterialPropertyBlock,
+}
+// A cube with a collider, or the same mesh without one.
+fn crate(game:Life) -> GameObject {
+    if game.older { return GameObject.CreatePrimitive(PrimitiveType.Cube) }
+    boxed(game.cube,game.paint)
+}
+fn born(game:Life,all:Vec<GameObject>) -> GameObject {
+    let kind=roll(8u64)
+    if kind==0 { for g in all { if g.GetComponentsInChildren<Animator>(true).len()>0 { return Object.Instantiate(g) } } }
+    if kind<=1 { return Object.Instantiate(game.prefab) }
+    if kind==2 { let g=crate(game); first(g).sharedMaterials=game.two.view_of(); return g }
+    if kind==3 { return boxed(game.cube,game.asset) }
+    if kind==4 {
+        let g=GameObject.new("tree")
+        let leaf=crate(game)
+        leaf.transform.SetParent(g.transform,false)
+        let renderers:Vec<Renderer> = [first(leaf)]
+        let levels:Vec<LOD> = [LOD.new(0.01f32,renderers.view_of())]
+        g.AddComponent<LODGroup>().SetLODs(levels.view_of())
+        return g
+    }
+    if kind==5 { let eye=GameObject.new("eye"); eye.AddComponent<Camera>().depth=-1.0f32; return eye }
+    if kind==6 && game.older { let words=GameObject.new("words").AddComponent<TextMesh>(); words.text="original"; return words.gameObject }
+    if all.len()>0 { Object.Instantiate(all[roll(all.len())]) } else { crate(game) }
+}
+fn cameras(all:Vec<GameObject>) -> Vec<Camera> {
+    let out:Vec<Camera> = []
+    for g in all { if (g!=GameObject {}) { for c in g.GetComponentsInChildren<Camera>(true) { out.push(c) } } }
+    out
+}
+@export("life") pub fn life(seed:i32,rounds:i32,older:bool) -> u64 {
+    let out:Vec<str> = []
+    let player=UnityEngine.Player.new(640.0,360.0)
+    let camera=GameObject.new("Camera")
+    let _=camera.AddComponent<Camera>()
+    camera.transform.position=Vector3.new(0.0,1.0,-12.0)
+    let commands:Vec<u32> = Vec.filled(262144,0u32)
+    let time:Vec<f64> = [0.0]
+    let plain=three.MeshBasicMaterial.new()
+    let items:Vec<three.Material> = [plain,plain,plain,plain,plain,plain]
+    let game=Life {
+        older:older,
+        prefab:Resources.Load<GameObject>("models/mannequin"),
+        cube:Mesh.fromGeometry(three.BoxGeometry.new(1.0,1.0,1.0)),
+        asset:Material.fromNode(three.Material.list(items)),
+        paint:Material.new(Shader.Find("Standard")),
+        two:[Material.new(Shader.Find("Standard")),Material.new(Shader.Find("Standard"))],
+        green:MaterialPropertyBlock.new(),
+    }
+    // The game's own geometry and material, made once.
+    let shape=three.BoxGeometry.new(1.0,1.0,1.0)
+    let look=three.MeshBasicMaterial.new()
+    game.green.SetColor("_Color",Color.green)
+    ThreeBlood.onBeforeRender(dropBefore)
+    let _=step(player,mut time,mut commands)
+    for round in 0..rounds {
+        UnityEngine.Random.InitState(seed)
+        let all:Vec<GameObject> = []
+        // The meshes of the game, and the nodes that the bridge gave it.
+        let mine:Vec<three.Object3D> = []
+        let kept:Vec<three.Object3D> = []
+        for i in 0..300 {
+            let living:u64=0
+            for k:u64 in 0..all.len() { if (all[k]!=GameObject {}) { all[living]=all[k]; living+=1 } }
+            all.truncate(living)
+            let op=roll(13u64)
+            if living==0 || (op<=2 && living<12) { all.push(born(game,all)) }
+            else {
+                let pick=all[roll(living)]
+                if op<=3 { Object.Destroy(pick) }
+                else if op==4 {
+                    let what=roll(5u64)
+                    if what==0 { let found=pick.GetComponentsInChildren<MeshRenderer>(true); if found.len()>0 { Object.DestroyImmediate(found[roll(found.len())]) } }
+                    if what==1 { let found=pick.GetComponentsInChildren<SkinnedMeshRenderer>(true); if found.len()>0 { Object.DestroyImmediate(found[roll(found.len())]) } }
+                    if what==2 { let found=pick.GetComponentsInChildren<Animator>(true); if found.len()>0 { Object.DestroyImmediate(found[0]) } }
+                    if what==3 { let found=pick.GetComponentsInChildren<Camera>(true); if found.len()>0 { Object.DestroyImmediate(found[0]) } }
+                    if what==4 { let found=pick.GetComponentsInChildren<Collider>(true); if found.len()>0 { Object.DestroyImmediate(found[0]) } }
+                }
+                else if op==5 {
+                    // A mesh of the game under a node of the engine.
+                    let what=roll(4u64)
+                    let node:Option<three.Object3D> = .None
+                    if what==0 {
+                        let found=pick.GetComponentsInChildren<MeshRenderer>(true)
+                        if found.len()>0 { let r=found[0]; if (r.sharedMaterial!=Material {}) { let n=first(r.gameObject).object3D(); kept.push(n); node=.Some(n) } }
+                    }
+                    if what==1 { let found=pick.GetComponentsInChildren<Camera>(true); if found.len()>0 { let n=found[0].object3D(); kept.push(n); node=.Some(n) } }
+                    if what==2 && older { let n=pick.object3D(); kept.push(n); node=.Some(n) }
+                    if what==3 { ThreeBlood.scene().traverseVisible { n => if node is .None && n.isBone() { node=.Some(n) } } }
+                    if node is .Some(n) { let added=three.Mesh.new(shape,.Some(look)); let _=n.add(added); mine.push(added) }
+                }
+                else if op==6 {
+                    if mine.len()>0 {
+                        let k=roll(mine.len())
+                        let _=mine[k].removeFromParent()
+                        mine[k].dispose()
+                        mine[k]=mine[mine.len()-1]
+                        mine.truncate(mine.len()-1)
+                    }
+                    if kept.len()>0 { let n=kept[roll(kept.len())]; let _=n.visible(); let _=n.position().get() }
+                }
+                else if op==7 {
+                    let found=pick.GetComponentsInChildren<Renderer>(true)
+                    if found.len()>0 {
+                        let r=found[roll(found.len())]
+                        let what=roll(4u64)
+                        if what==0 { r.sharedMaterial=game.paint }
+                        if what==1 { r.sharedMaterial=game.asset }
+                        // A text takes no property block, as on main.
+                        if what>=2 && (r.gameObject.GetComponent<TextMesh>()==TextMesh {}) {
+                            if what==2 { r.SetPropertyBlock(game.green) } else { r.SetPropertyBlock(game.green,0) }
+                        }
+                    }
+                }
+                else if op==8 {
+                    let eyes=cameras(all)
+                    if eyes.len()<2 { let eye=GameObject.new("eye"); eye.AddComponent<Camera>().depth=-1.0f32; all.push(eye) }
+                    else { eyes[roll(eyes.len())].CopyFrom(eyes[roll(eyes.len())]) }
+                }
+                else if op==9 { let eyes=cameras(all); if eyes.len()>0 { eyes[roll(eyes.len())].gameObject.name="before" } }
+                else if op==10 { let found=pick.GetComponentsInChildren<SkinnedMeshRenderer>(true); if found.len()>0 { let _=found[0].bones.len() } }
+                else if op==11 {
+                    let eyes=cameras(all)
+                    if eyes.len()>0 { eyes[roll(eyes.len())].Render() }
+                    Graphics.DrawMeshNow(game.cube,Matrix4x4.identity())
+                }
+                else {
+                    let found=pick.GetComponentsInChildren<SkinnedMeshRenderer>(true)
+                    if older && found.len()>0 { let skin=found[0].gameObject; skin.transform.SetParent(Transform {},false); all.push(skin) }
+                    else { pick.SetActive(!pick.activeSelf) }
+                }
+            }
+            let _=step(player,mut time,mut commands)
+        }
+        for g in all { if (g!=GameObject {}) { Object.DestroyImmediate(g) } }
+        for node in mine { let _=node.removeFromParent(); node.dispose() }
+        // The engine keeps a node that object3D() gave out, as the game can hold it. This game lets each go, once: a
+        // disposed handle cannot be read, so the ids come first.
+        let ids:Vec<i64> = []
+        for node in kept { ids.push(node.id().to_i64()) }
+        for k:u64 in 0..kept.len() {
+            let seen=false
+            for m:u64 in 0..k { if ids[m]==ids[k] { seen=true } }
+            if !seen { let _=kept[k].removeFromParent(); kept[k].dispose() }
+        }
+        let _=step(player,mut time,mut commands)
+        let _=step(player,mut time,mut commands)
+    }
+    put(mut out,"done",[n(rounds)])
+    object(out)
+}

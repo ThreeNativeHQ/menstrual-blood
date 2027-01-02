@@ -2,10 +2,11 @@
 
 **Status:** NOT STARTED
 **Priority:** P1 — a game cannot talk to a server at all (AC-1, AC-2), so no online game is possible.
+**Release:** [v0.2.0](../../releases/v0.2.0.md)
 **Complexity:** 7 (HIGH)
 **Owner:** João
 **Depends on:** a ThreeBlood release with its PRD-042
-**Lane:** Opus 5.6 high: connection states, limits and two transports. Follow the [lane rules](../../ROADMAP.md#lane-rules).
+**Lane:** Opus 5.6 high: connection states, limits and two transports. Follow the [lane rules](../../releases/v1.0.0.md#lane-rules).
 
 ## Context
 

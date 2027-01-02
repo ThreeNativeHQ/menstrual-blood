@@ -156,7 +156,7 @@ fn particleColumns() {
     if stateRoot(14)!=0 { return }
     registerComponent(74,8+(std.mem.size_of<ParticleData>()+7)/8*8,.Some(particleDrop),.Some(particleCopy))
     registerComponent(75,8+(std.mem.size_of<ParticleField>()+7)/8*8)
-    registerComponent(76,(std.mem.size_of<RenderBinding>()+7)/8*8)
+    registerComponent(76,(std.mem.size_of<RenderBinding>()+7)/8*8,.Some(bindingDrop),.Some(bindingClone))
     setStateRoot(14,1)
 }
 fn particleDrop(base:u64) {

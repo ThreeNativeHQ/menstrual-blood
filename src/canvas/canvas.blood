@@ -147,7 +147,7 @@ pub fn canvasRegister() {
     registerComponent(37,(std.mem.size_of<CanvasData>()+7)/8*8)
     registerComponent(38,(std.mem.size_of<GroupData>()+7)/8*8)
     registerComponent(39,(std.mem.size_of<DrawData>()+7)/8*8)
-    registerComponent(100,(std.mem.size_of<TextData>()+7)/8*8)
+    registerComponent(100,(std.mem.size_of<TextData>()+7)/8*8,.Some(textDrop),.Some(textRowClone))
     registerComponent(93,(std.mem.size_of<MaskData>()+7)/8*8)
     registerComponent(108,(std.mem.size_of<SortingData>()+7)/8*8)
     let state=std.web.Ref.new(CanvasState {})

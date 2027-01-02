@@ -1,11 +1,12 @@
 # PRD-031 — Seven differences in light and materials that a game shows
 
 **Status:** IN PROGRESS — 2026-12-31. AC-1, AC-3, AC-4, AC-5 and AC-6 are verified. AC-2 is open: against a fair Unity picture 1.5% to 9% of the ball differs in most cases, and the limit is 2%.
+**Release:** [v1.0.0](../../releases/v1.0.0.md)
 **Priority:** P1 — a default scene with the procedural sky has another ambient color than in Unity (AC-1), and premultiplied glass is too bright (AC-3).
 **Complexity:** 6 (MEDIUM)
 **Owner:** João
 **Depends on:** None
-**Lane:** DeepSeek V4.1 Flash max. Follow the [lane rules](../../../ROADMAP.md#lane-rules).
+**Lane:** DeepSeek V4.1 Flash max. Follow the [lane rules](../../releases/v1.0.0.md#lane-rules).
 
 ## Context
 

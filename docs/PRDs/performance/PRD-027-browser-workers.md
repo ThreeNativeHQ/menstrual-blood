@@ -1,12 +1,13 @@
 # PRD-027 — Physics and crowds on several cores in the browser
 
 **Status:** PARTIAL
+**Release:** [v1.0.0](../../releases/v1.0.0.md)
 **Blocker:** AC-4 is missed: `boxes` 0.92× and `agents` 0.76× of the faster native rival.
 **Priority:** P0 — João, 2026-12-30: "Put Box3D and the crowd code in their own Wasm module with a group of workers".
 **Complexity:** 8 (HIGH)
 **Owner:** João
 **Depends on:** PRD-023, PRD-017, PRD-026
-**Lane:** Astra 6.3 medium. Follow the [lane rules](../../ROADMAP.md#lane-rules).
+**Lane:** Astra 6.3 medium. Follow the [lane rules](../../releases/v1.0.0.md#lane-rules).
 
 ## Context
 
@@ -32,7 +33,7 @@ The game reaches this C code through the 14 functions of `tools/box3d/box3d.bloo
 - [x] AC-1 [local] In Chromium the end state of `boxes` and `agents` is equal bit for bit with 1 and with 8 workers, and equal to Linux as before (PRD-023 AC-4). — proof: `node test/workers.mjs` Chromium and Linux matched SHA-256 of positions, rotations and velocities for all 1,000 boxes and positions and velocities for 300 agents after 500 frames. Tested 1, 2, 4 and 8 workers.
 - [x] AC-2 [local] Without the COOP and COEP headers the game starts, runs on one thread and gives the same end state. — proof: `node test/workers.mjs` Same hashes without headers, no helper workers on 16 reported hardware threads.
 - [x] AC-3 [local] The physics and navigation suites pass in the browser. — proof: `node test/physics.mjs` and `node test/navigation.mjs` both passed on Debian. They build standalone Wasm. Also ran the web-linked fixtures in Chromium with two workers, passing 1,801 physics and 199 navigation assertions.
-- [ ] AC-4 [local] `boxes` and `agents` in the browser are at least as fast as the native build of the faster rival (PRD-026 AC-6). — proof: `tools/speed-gate --round web` — Evidence: Final, 2026-12-30: `boxes` 0.92× (1.015 ms, Unity 0.930, runs up to 12.5% apart), `agents` 0.76× (0.480 ms, Godot 0.366, valid). Before the workers they were 0.5× and 0.3×. [The table](../performance/README.md). Reason: Box3D takes 88% of the box step, and more than 4 workers do not shorten it.
+- [ ] AC-4 [local] `boxes` and `agents` in the browser are at least as fast as the native build of the faster rival (PRD-026 AC-6). — proof: `tools/speed-gate --round web` — Evidence: Final, 2026-12-30: `boxes` 0.92× (1.015 ms, Unity 0.930, runs up to 12.5% apart), `agents` 0.76× (0.480 ms, Godot 0.366, valid). Before the workers they were 0.5× and 0.3×. [The table](../../performance/README.md). Reason: Box3D takes 88% of the box step, and more than 4 workers do not shorten it.
 - [x] AC-5 [local] 1,000 steps after the warm-up do not grow either memory. — proof: `node test/workers.mjs` Frames 500 to 1,500, eight workers. App held 17,498,112 bytes for boxes and 7,143,424 for agents. Solver held 67,108,864 in both.
 
 ## Decisions
