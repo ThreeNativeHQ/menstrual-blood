@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto'
 import {createServer} from 'node:http'
 import {chmodSync, closeSync, copyFileSync, cpSync, createReadStream, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync, writeSync} from 'node:fs'
 import {homedir, loadavg, tmpdir} from 'node:os'
-import {join, resolve} from 'node:path'
+import {dirname, join, resolve} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {chromium} from 'playwright'
 import {decodePng} from '../.tools/threeblood/test/png.mjs'
@@ -1507,7 +1507,27 @@ function packageBudgetPart() {
     })
     assert.equal(tried.status, 1, `a left lock file stopped engine setup web:\n${tried.stdout}${tried.stderr}${tried.error ?? ''}`)
     assert.match(tried.stderr, /cannot get the compiler pack, check the internet connection/)
-    console.log('package-budget: a file 1 byte over stops, a start archive with a .dll stops, and a left lock does not block setup')
+    // A build that waits while another build gets the packs finds the new compiler too.
+    const fakeScript = (path, text) => {
+      mkdirSync(dirname(join(fakeRoot, path)), {recursive: true})
+      writeFileSync(join(fakeRoot, path), '#!/bin/sh\n' + text)
+      chmodSync(join(fakeRoot, path), 0o755)
+    }
+    fakeScript('tools/cli/check', 'exit 0\n')
+    fakeScript('tools/web/build', 'fake-pack-compiler && mkdir dist\n')
+    fakeScript('other', 'echo made\n')
+    const waited = spawnSync('bash', ['-c', `
+set -eu
+exec 8> .packs/compiler.lock; flock 8
+tools/cli/engine build web > out 2>&1 8>&- & build=$!
+for i in $(seq 100); do grep -q 'waiting for another download' out && break; sleep 0.05; done
+grep -q 'waiting for another download' out || { cat out; exit 1; }
+mkdir -p toolchain/bin; mv other toolchain/bin/fake-pack-compiler; touch .packs/compiler .packs/web
+exec 8>&-
+wait $build || { cat out; exit 1; }
+[ -d build/web ]`], {cwd: fakeRoot, env: {...process.env, ENGINE_URL: 'http://127.0.0.1:1', HOME: join(fakeRoot, 'home')}, encoding: 'utf8', timeout: 20000})
+    assert.equal(waited.status, 0, `a build that waited for the compiler pack does not find the compiler:\n${waited.stdout}${waited.stderr}`)
+    console.log('package-budget: a file 1 byte over stops, a start archive with a .dll stops, a left lock does not block setup, and a build that waited finds the compiler')
   } finally {
     rmSync(dir, {recursive: true, force: true})
   }

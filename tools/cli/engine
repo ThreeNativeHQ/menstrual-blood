@@ -20,7 +20,8 @@ if [ "${1:-}" = test ] && [ "$(uname -s)" != Linux ]; then
 fi
 script=$(readlink -f "$0")
 root=$(cd "$(dirname "$script")/../.." && pwd)
-if [ -d "$root/toolchain/bin" ]; then
+# A download gets the compiler pack later, in this build or in another one that this build waits for.
+if [ -d "$root/toolchain/bin" ] || [ -f "$root/tools/cli/packs" ]; then
     PATH="$root/toolchain/bin:$PATH"
     export PATH
 fi
@@ -147,12 +148,6 @@ ensure_pack() {
     mkdir "$pack_tmp/unpacked"
     tar -xJf "$pack_tmp/$pack_file" -C "$pack_tmp/unpacked" --strip-components=1
     cp -a "$pack_tmp/unpacked/." "$root/"
-    if [ -d "$root/toolchain/bin" ]; then
-        case ":$PATH:" in
-            *":$root/toolchain/bin:"*) ;;
-            *) PATH="$root/toolchain/bin:$PATH"; export PATH ;;
-        esac
-    fi
     rm -rf "$pack_tmp"
     pack_tmp=
     : > "$marker"
