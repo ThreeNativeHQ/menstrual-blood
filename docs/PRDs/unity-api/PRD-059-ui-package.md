@@ -42,7 +42,7 @@ João, 2027-01-02: move the Tailwind port to its own package and repository, and
 |---|---|---|
 | [hematite](https://github.com/Morphexe/hematite) (MIT) | **The closest one.** Game UI for any renderer: layout, input, a command buffer and a letter atlas | It takes HTML and CSS. No Tailwind classes, no Unity elements. Its README says that it is early, developed on Windows and tested on Linux. The browser is not checked |
 | `pkg/ui` of Blood | A complete toolkit. It can also run without a window and give its drawing data to a host (`ui.web`) | No Tailwind classes, no `.uxml`, no Unity elements. In the browser, its JavaScript draws the text |
-| [blood-tailwind](https://github.com/jamesward/blood-tailwind) (Apache 2.0) | Makes CSS text from Tailwind 4 classes | No layout and no drawing. It could feed hematite |
+| [blood-tailwind](https://github.com/jamesward/blood-tailwind) (Apache 2.0) | Makes CSS text from Tailwind 4 classes | No layout and no drawing. Not tried with hematite, and it gives Tailwind 4 |
 
 An app without its own renderer should use `pkg/ui`, and a web page should use `blood-tailwind`.
 
@@ -88,11 +88,11 @@ Phase 1 fixes the names of the calls. This PRD proposes none, because the listen
 
 ## Acceptance Criteria
 
-- [ ] AC-1 [local] A BloodVolt game with a UI needs no change. Its pictures equal those of `main` pixel for pixel, and its input works in the browser, on Linux and on Android. — proof: `node test/ui.mjs`, `ui-input.mjs`, `canvas.mjs`, `language.mjs` and `forms.mjs`, then `node test/platforms.mjs ui` and `node test/cli.mjs package`, `clean` and `export`, with no changed assertion — Evidence: pending.
+- [ ] AC-1 [local] A BloodVolt game with a UI needs no change. Its pictures equal those of `main` pixel for pixel, and its input works in the browser, on Linux and on Android. — proof: `node test/ui.mjs`, `ui-input.mjs`, `canvas.mjs`, `language.mjs` and `forms.mjs`, then `node test/cli.mjs package`, `clean` and `export`, with no changed assertion. Pictures: `UI_SHEETS=<folder> node test/ui.mjs pictures` on `main` and on the branch, and `cmp` finds no different PNG. Run `main` two times first, to show that its files are stable. Systems: `test/platforms/build <target> out ui`, then `node test/platforms.mjs ui <target> out pictures` for `linux-x64` and `android-arm64`, and `node test/platforms.mjs ui web out pictures` — Evidence: pending.
 - [ ] AC-2 [local] A ThreeBlood example shows a `.uxml` menu that matches its reference picture. A real mouse click and a real tap through the host call the app, in the browser and on Linux. All its UI lines, with frame and resize, are at most 10. — proof: a new `test/ui.mjs` in ThreeBlood — Evidence: pending.
 - [ ] AC-3 [local] A program that depends only on the package gets the boxes of all screens of `test/golden/ui/tailwind.json` within 1 pixel. The pictures of its own draw function pass `test/ui/compare.mjs` for `hud` and `shapes`. — proof: the test of the package — Evidence: pending.
 - [ ] AC-4 [local] A wrong class and an unknown element stop the build of a ThreeBlood app, and the program of AC-3 gets them as a message. Each has the file, the line and the nearest name. — proof: the `check` part of both tests — Evidence: pending.
-- [ ] AC-5 [local] CPU p50 and GPU p50 of the `ui` case are not above `main` in three alternating pairs, and a still screen uploads 0 bytes. The comparison with Unity is not part of this. — proof: `tools/speed-gate blood ui` in a checkout of `main` and in the branch, and `node test/ui.mjs still` — Evidence: pending.
+- [ ] AC-5 [local] CPU p50 and GPU p50 of the `ui` case are not above `main` in three alternating pairs, and a still screen uploads 0 bytes. The comparison with Unity is not part of this. — proof: in a checkout of `main` and in the branch, in turn, three times: delete `docs/performance/rows/blood-player-ui-*.json`, because the tool skips a case that has rows. Then run `tools/speed-gate blood ui --runs 1` and record the p50 values of the new row. Do not commit these rows. After that, `node test/ui.mjs still` — Evidence: pending.
 - [ ] AC-6 [local] A BloodVolt game and a ThreeBlood app without a UI grow by at most 1%. — proof: `node test/ui.mjs unused`, and the size of `app.wasm` of both before and after — Evidence: pending.
 
 ## Blocked on
@@ -117,7 +117,7 @@ Phase 1 fixes the names of the calls. This PRD proposes none, because the listen
 - 2027-01-02 (João): the plan stays open for a later release. The agent chose v0.4.0, after PRD-039, because both change the same files.
 - 2027-01-02 (agent): cut inside BloodVolt first, and make the new repository after that. The existing tests then prove the cut.
 - 2027-01-02 (agent): Tailwind stays at 3.4, so the reference results stay valid.
-- 2027-01-02 (judge, fresh agent): rejected the first text. This text has the changes: real proofs for AC-1 and AC-5, the couplings, the C libraries, AC-6, and hematite.
+- 2027-01-02 (judge, fresh agent): rejected the first text. This text has the changes: real proofs for AC-1 and AC-5, the couplings, the C libraries, AC-6, and hematite. The judge then approved it with four corrections to the proofs and to the check of Phase 1, and they are in this text.
 
 ## Execution Phases
 
@@ -125,7 +125,11 @@ Phase 1 fixes the names of the calls. This PRD proposes none, because the listen
 **Status:** NOT STARTED
 **Files:** none that stay. Spikes outside the engines, and the results in this PRD
 **Implementation:** at most one day for each step.
-1. **Base:** draw the reference screen `mainmenu` with hematite and with `pkg/ui`, in the browser and on Linux. One of them becomes the base only if all boxes are within 1 pixel, the text needs no JavaScript of ours, and the CPU time is not above our `ui` case. The Unity names must still be possible on it.
+1. **Base:** port the reference screen `mainmenu` by hand to hematite and to `pkg/ui`, with the values of Tailwind 3.4. Draw it in the browser and on Linux. One of them becomes the base only if all of these are true:
+   - All boxes are within 1 pixel of `test/golden/ui/tailwind.json`.
+   - The text comes out as triangles and a letter atlas. JavaScript draws no text.
+   - The CPU time for one changed label is not above that of our code on the same screen, measured in the same way.
+   - The Unity names are still possible on it.
 2. **C libraries:** a clean program depends on a package with Yoga and `font.c`, and builds for the browser, Linux, Windows and Android. Record each line that the consumer adds. More than one dependency line: stop and ask João.
 3. **Listeners:** a compiler example shows which form works, a function or a lambda that holds a value.
 - [ ] The base, the owner of `font.c`, the listener form and the public names are under Decisions, each with its measured result — proof: the spike commands and results in this PRD — covers the risks of AC-2, AC-3 and AC-5.
