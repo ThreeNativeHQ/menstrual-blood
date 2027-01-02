@@ -354,8 +354,9 @@ fn renderMeshLevels(c:Camera) {
         // not within 2% of a boundary stays. Changes without a move call renderLevelsChanged: another scale, an
         // enabled object or renderer, another shared mesh, a LODGroup that shows or hides it. A cut of the camera
         // looks at all entries (changed, turn 4). A mesh with levels of a script is looked at every time.
-        let at=if entry.skin && entry.root!=0 { Transform { id:entry.root }.position() } else { Vector3 {} }
-        if !changed && entry.skin && entry.root!=0 && !entry.script && entry.mesh is .Some(_) {
+        let rootAlive=entry.skin && entry.root!=0 && alive(entry.root)
+        let at=if rootAlive { Transform { id:entry.root }.position() } else { Vector3 {} }
+        if !changed && rootAlive && !entry.script && entry.mesh is .Some(_) {
             if Vector3.Distance(view.position,entry.view)+Vector3.Distance(at,entry.at)<=entry.band { continue }
         }
         // The mesh of the filter now. .None without the filter, and for a filter without a mesh.
@@ -425,7 +426,7 @@ fn renderMeshLevels(c:Camera) {
                 else if r.forceMeshLod()<0 { renderInnerLevel(view,GameObject { id:entry.object }.transform(),plan) } else { 0i32 }
         }
         if before==after && level==entry.level && plan.stamp==entry.stamp && node.1==entry.geometry {
-            if entry.skin && entry.root!=0 {
+            if rootAlive {
                 renderState().edit { s =>
                     let e=s.meshLevels[i]
                     e.view=view.position; e.at=at; e.band=0.02f32*Vector3.Distance(view.position,at); e.script=plan.lodCount>1
