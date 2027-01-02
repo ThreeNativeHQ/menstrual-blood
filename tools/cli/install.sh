@@ -71,13 +71,15 @@ main() {
     trap 'exit 130' INT
     trap 'exit 129' HUP
     trap 'exit 143' TERM
-    url=${ENGINE_URL:-@REPOSITORY@/releases/download/v@VERSION@}/$archive
+    base=${ENGINE_URL:-@REPOSITORY@/releases/download/v@VERSION@}
+    url=$base/$archive
     curl -fsSL --retry 3 --connect-timeout 20 --speed-limit 1 --speed-time 60 "$url" -o "$tmp/$archive"
     echo "$sha256  $tmp/$archive" | $check -c - >/dev/null || fail "the archive has a wrong SHA-256"
     tar -xJf "$tmp/$archive" -C "$tmp"
     [ -d "$tmp/unityengine-$version" ] || fail "the archive has no unityengine-$version folder"
     rm -rf "$target"
     mv "$tmp/unityengine-$version" "$target"
+    printf '%s\n' "$base" > "$target/tools/cli/url"
     mkdir -p "$HOME/.local/bin"
     ln -sfn "$target/tools/cli/engine" "$link"
     case ":$PATH:" in
