@@ -277,7 +277,13 @@ pub fn GameObject.gameObject(g:GameObject) -> GameObject { g }
 }
 pub fn Component.GetComponentIndex(c:Component) -> i32 { c.gameObject().GetComponentIndex(c) }
 pub fn Behaviour.enabled(b:Behaviour) -> bool { world().edit { w => w.slots[checked(w,b.id)].enabled } }
-pub fn Behaviour.setEnabled(b:Behaviour,value:bool) { world().edit { w => let i=checked(w,b.id); w.slots[i].enabled=value }; audioToggled(b.id); particleToggled(b.id) }
+pub fn Behaviour.setEnabled(b:Behaviour,value:bool) {
+    let was=Behaviour.enabled(b)
+    world().edit { w => let i=checked(w,b.id); w.slots[i].enabled=value }
+    audioToggled(b.id); particleToggled(b.id)
+    // An object or a renderer that is hidden or shows can draw another level (src/render/lod.blood).
+    if was!=value { renderLevelsChanged() }
+}
 pub fn Behaviour.isActiveAndEnabled(b:Behaviour) -> bool { b.enabled() && Component { id:b.id }.gameObject().activeInHierarchy() }
 pub fn GameObject.activeSelf(g:GameObject) -> bool { Behaviour { id:g.id }.enabled() }
 pub fn GameObject.SetActive(g:GameObject,value:bool) { Behaviour { id:g.id }.setEnabled(value); mark(g.transform().id) }

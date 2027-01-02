@@ -21,6 +21,7 @@ pub fn GameObject.ImportRig(model:three.GLTF) -> GameObject {
     root.setMatrixAutoUpdate(false)
     root.setMatrixWorldAutoUpdate(false)
     let skinned:Vec<SkinnedMeshRenderer> = []
+    rigLevels(model)
     root.traverse { body =>
         if !body.isSkinnedMesh() { return }
         let holder=GameObject.new(body.name())
@@ -29,11 +30,14 @@ pub fn GameObject.ImportRig(model:three.GLTF) -> GameObject {
         body.setFrustumCulled(false)
         body.setCastShadow(true)
         body.setReceiveShadow(true)
+        let levels=rigLevelMesh(body.geometry())
         r.record().edit { d =>
             d.imported=true
             d.dirty=false
             d.body=.Some(body)
+            d.levels=levels
         }
+        if levels.id!=0 { renderTrackSkin(r.id,holder.id) }
         // Standard, so that the material of glTF takes the lights of the scene, as in Unity.
         let m=Material.new(Shader.Find("Standard"))
         let row=m.row()
@@ -77,6 +81,46 @@ pub fn GameObject.ImportRig(model:three.GLTF) -> GameObject {
     player.record().edit { d => d.mixer=.Some(three.AnimationMixer.new(root)) }
     player.setRuntimeAnimatorController(graph)
     g
+}
+fn rigLevelMesh(geometry:three.BufferGeometry) -> Mesh {
+    renderState().edit { s =>
+        for made in s.rigLevels { if made.geometry==geometry.id { return made.mesh } }
+        Mesh.none()
+    }
+}
+fn rigLevelsMade(geometry:three.BufferGeometry) -> bool {
+    renderState().edit { s =>
+        for made in s.rigLevels { if made.geometry==geometry.id { return true } }
+        false
+    }
+}
+// The levels of each skinned geometry of a loaded model, made one time for all its characters: they share it. The
+// simplifier gets the position of each vertex at rest, as the bones hold it. Four poses of the clips as attributes
+// gave no better picture (PRD-042, AC-3). A geometry with blend shapes gets no levels.
+fn rigLevels(model:three.GLTF) {
+    model.scene.updateMatrixWorld(true)
+    model.scene.traverse { body =>
+        if !body.isSkinnedMesh() || rigLevelsMade(body.geometry()) { return }
+        let geometry=body.geometry()
+        rigLevelsAdd(geometry,if geometry.morphAttributes().len()>0 { Mesh.none() } else { meshRigLevels(geometry,rigPositions(body)) })
+    }
+}
+fn rigLevelsAdd(geometry:three.BufferGeometry,mesh:Mesh) {
+    renderState().edit { s => s.rigLevels.push(RigLevels { geometry:geometry.id,mesh }) }
+}
+// The positions of the vertices of a skinned body as its bones hold them, in the root of the model.
+fn rigPositions(body:three.Object3D) -> Vec<f32> {
+    let out:Vec<f32> = []
+    let position=body.geometry().getAttribute("position") ?? return out
+    let world=body.matrixWorld().get()
+    for i:u64 in 0..position.count().to_u64() {
+        let at=i.to_f64()
+        let held=three.Vector4.new(position.getX(at),position.getY(at),position.getZ(at),1.0)
+        let v=body.applyBoneTransform(i,mut held)
+        v.applyMatrix4(world)
+        out.push(v.x.to_f32()); out.push(v.y.to_f32()); out.push(v.z.to_f32())
+    }
+    out
 }
 fn animationNode(g:GameObject) -> Option<three.Object3D> { world().edit { w => w.poses[poseIndex(w,g.id)].mesh } }
 fn animationIsRig(g:GameObject) -> bool {
@@ -127,6 +171,12 @@ fn animationCloned(pairs:[Pair]) {
                 c.body=.Some(body)
                 c.effective=d.effective
                 c.sharedMesh=d.sharedMesh
+                // The levels of the geometry: the copy starts from the whole mesh and is selected as an object of its own.
+                c.levels=d.levels
+                if d.levels.id!=0 {
+                    body.setGeometry(d.levels.geometry)
+                    renderTrackSkin(copy.id,holder.id)
+                }
                 // A script read the bones: the copy writes its own Transforms to its own joints.
                 if d.joints.len()==0 { return }
                 c.joints=body.skeleton().bones().clone()
@@ -282,10 +332,9 @@ fn syncBones(r:SkinnedMeshRenderer,write:bool) {
 
 // Materialize the Unity-facing mesh on first asset access. Rendering continues to use the
 // original buffers. The asset can then be inspected or passed to BakeMesh independently.
-fn importMesh(body:three.Object3D) -> Mesh {
+fn importMesh(body:three.Object3D,geo:three.BufferGeometry) -> Mesh {
     let mesh=Mesh.new()
     mesh.setName(body.name())
-    let geo=body.geometry()
     let pos=geo.getAttribute("position") ?? return mesh
     let ids=geo.getAttribute("skinIndex") ?? return mesh
     let ws=geo.getAttribute("skinWeight") ?? return mesh

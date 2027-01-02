@@ -1,0 +1,87 @@
+// A skinned model with levels, for test/animation.mjs levels (PRD-042). One character on the screen in each scene,
+// frozen at a moment of a clip. A scene lasts three frames. test/animation/levels.mjs compares the pictures.
+namespace levels
+pub fn root() {}
+pub struct Driver { component: Component }
+@derive(Copy) pub struct Scene { moment: u64, z: f32, forced: bool }
+pub struct State {
+    character: GameObject
+    clips: Vec<str> = []
+    times: Vec<f32> = []
+    scenes: Vec<Scene> = []
+}
+fn state() -> std.web.Ref<State> { std.web.Ref.from_id<State>(std.web.load<u64>(UnityEngine.stateRoot(29))) }
+
+// The character stands at this height, so that the camera looks at its middle.
+const FEET: f32 = -0.9
+
+pub fn RuntimeInitializeOnLoadMethod() {
+    let camera = GameObject.new("Camera").AddComponent<Camera>()
+    camera.fieldOfView = 60
+    camera.nearClipPlane = 0.1f32
+    camera.farClipPlane = 30000
+    camera.clearFlags = CameraClearFlags.SolidColor
+    camera.backgroundColor = Color.new(0.1f32, 0.1f32, 0.15f32, 1.0f32)
+    let sun = GameObject.new("Sun").AddComponent<Light>()
+    sun.type = LightType.Directional
+    sun.transform.rotation = Quaternion.Euler(40, -30, 0)
+    let character = Object.Instantiate(Resources.Load<GameObject>("models/mannequin"), Vector3.new(0, FEET, 3), Quaternion.identity())
+    // The clip of each moment and its normalized time. None is a pose of the simplifier: test/animation/levels.mjs.
+    let s = State { character }
+    let clips: Vec<str> = ["Walk_Loop", "Walk_Loop", "Jog_Fwd_Loop", "Jog_Fwd_Loop", "Sprint_Loop", "Jump_Start", "Jump_Land", "Idle_Loop"]
+    let times: Vec<f32> = [0.25f32, 0.6f32, 0.2f32, 0.7f32, 0.4f32, 0.6f32, 0.9f32, 0.1f32]
+    for i: u64 in 0..clips.len() { s.clips.push(clips[i].clone()); s.times.push(times[i]) }
+    // Just behind the distance where each level of each part starts: half a pixel of error, the most that it shows.
+    let parts = character.GetComponentsInChildren<SkinnedMeshRenderer>()
+    let distances: Vec<f32> = []
+    for i: u64 in 0..parts.len() {
+        let mesh = UnityEngine.meshLevelSource(parts[i])
+        if mesh.id == 0 { Debug.Log("part $i has no levels"); continue }
+        let errors = UnityEngine.meshLevelErrors(mesh)
+        let b = mesh.bounds()
+        let m = parts[i].transform.localToWorldMatrix
+        let center = m.MultiplyPoint3x4(b.center)
+        let depth = Mathf.Abs(m.m20) * b.extents.x + Mathf.Abs(m.m21) * b.extents.y + Mathf.Abs(m.m22) * b.extents.z
+        for k: u64 in 0..errors.len() {
+            // `center` is that of the character at z 3.
+            let z = errors[k] * camera.projectionMatrix().m11 * camera.pixelHeight().to_f32() * 1.002f32 - (center.z - 3.0f32) + depth
+            Debug.Log("part $i level ${k + 1} error ${errors[k]} distance $z")
+            distances.push(z)
+        }
+    }
+    for moment: u64 in 0..s.clips.len() {
+        for d: u64 in 0..distances.len() {
+            s.scenes.push(Scene { moment, z: distances[d], forced: false })
+            Debug.Log("scene ${s.scenes.len() - 1} moment $moment level $d")
+            s.scenes.push(Scene { moment, z: distances[d], forced: true })
+            Debug.Log("scene ${s.scenes.len() - 1} moment $moment forced $d")
+        }
+    }
+    // The character far away, at the last distance: the fewest triangles.
+    if distances.len() == 0 {
+        s.scenes.push(Scene { moment: 0, z: 40.0f32, forced: false })
+        Debug.Log("scene 0 moment 0 level 0")
+        s.scenes.push(Scene { moment: 0, z: 40.0f32, forced: true })
+        Debug.Log("scene 1 moment 0 forced 0")
+    }
+    let at = std.web.cells<u64>(1)
+    std.web.store<u64>(at, std.web.Ref.new(move s).id())
+    UnityEngine.setStateRoot(29, at)
+    let _ = GameObject.new("Driver").AddComponent<Driver>()
+}
+
+fn Driver.Update(mut this: Driver) {
+    let frame = Time.frameCount
+    if frame < 10 { return }
+    state().edit { s =>
+        let i = ((frame - 10) / 3).to_u64()
+        if i >= s.scenes.len() || (frame - 10) % 3 != 0 { return }
+        let scene = s.scenes[i]
+        let animator = s.character.GetComponent<Animator>()
+        animator.speed = 0.0f32
+        animator.Play(s.clips[scene.moment].clone(), 0, s.times[scene.moment])
+        s.character.transform.position = Vector3.new(0, FEET, scene.z)
+        let lod: i16 = if scene.forced { 0i16 } else { -1i16 }
+        for part in s.character.GetComponentsInChildren<SkinnedMeshRenderer>() { part.forceMeshLod = lod }
+    }
+}

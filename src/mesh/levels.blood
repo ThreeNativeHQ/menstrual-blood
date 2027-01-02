@@ -225,9 +225,32 @@ fn levelPark(mut s: MeshState, name: str, attribute: three.BufferAttribute) {
     let _ = parked.setAttribute(name, attribute)
     s.levels.parked = .Some(parked)
 }
+// The levels of a skinned geometry of a loaded model. The Mesh holds them alone: scripts do not see it. `rest` is
+// the positions of the vertices in the root of the model, which is the space of the bounds and errors.
+// Mesh.none() when the geometry gets no levels.
+fn meshRigLevels(geometry: three.BufferGeometry, rest: Vec<f32>) -> Mesh {
+    let index = geometry.getIndex() ?? return Mesh.none()
+    let mesh = Mesh.new()
+    mesh.geometry = geometry
+    let low = [1e30f32; 3]
+    let high = [-1e30f32; 3]
+    for i: u64 in 0..rest.len() {
+        low[i % 3] = std.f32.min(low[i % 3], rest[i])
+        high[i % 3] = std.f32.max(high[i % 3], rest[i])
+    }
+    meshState(mesh.id).edit { s =>
+        s.subs.truncate(0)
+        s.subs.push(Rendering.SubMeshDescriptor { topology: MeshTopology.Triangles, indexCount: index.count().to_i32() })
+        // ThreeBlood mirrors z.
+        s.bounds = Bounds { center: vec((low[0] + high[0]) * 0.5f32, (low[1] + high[1]) * 0.5f32, -(low[2] + high[2]) * 0.5f32), extents: vec((high[0] - low[0]) * 0.5f32, (high[1] - low[1]) * 0.5f32, (high[2] - low[2]) * 0.5f32) }
+    }
+    meshMakeLevels(mesh, rest)
+    if meshHasLevels(mesh) { mesh } else { Mesh.none() }
+}
 // Makes the levels of a loaded mesh: each from the full mesh, with half the triangles of the one before. They stop
-// below 64 triangles, or when a level saves less than 20%. A mesh below 256 triangles gets none.
-fn meshMakeLevels(mesh: Mesh) {
+// below 64 triangles, or when a level saves less than 20%. A mesh below 256 triangles gets none. A skinned mesh
+// gives the positions of its vertices at rest, which are not those of its geometry.
+fn meshMakeLevels(mesh: Mesh, rest: Vec<f32> = Vec.new()) {
     meshState(mesh.id).edit { s =>
         if s.subs.len() != 1 || s.subs[0].topology != MeshTopology.Triangles || s.lodCount > 1 || s.shapes.len() > 0 || s.weights.len() > 0 { return }
         let g = mesh.geometry
@@ -269,13 +292,14 @@ fn meshMakeLevels(mesh: Mesh) {
                 at += size
             }
         }
+        let points = if rest.len() > 0 { std.web.address(rest.view_of()) } else { position.array().address() }
         let out: Vec<u32> = Vec.filled(count, 0u32)
         let error: Vec<f32> = Vec.filled(1, 0.0f32)
         let before = count
         for k: u64 in 1..MESH_LEVELS + 1 {
             let target = (count >> k) / 3 * 3
             if target < 64 * 3 { break }
-            let made = std.meshopt.level(std.web.address(out.view_of()), std.web.address(indices.view_of()), count, position.array().address(), vertices,
+            let made = std.meshopt.level(std.web.address(out.view_of()), std.web.address(indices.view_of()), count, points, vertices,
                 std.web.address(data.view_of()), std.web.address(weights.view_of()), values, target, std.web.address(error.view_of()))
             if made < 64 * 3 || made * 5 > before * 4 { break }
             let level: Vec<u32> = Vec.with_capacity(made)

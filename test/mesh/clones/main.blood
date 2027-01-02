@@ -4,7 +4,16 @@
 namespace clones
 pub fn root() {}
 pub struct Driver { component: Component }
-pub struct State { sprite: GameObject = GameObject {}, mask: GameObject = GameObject {} }
+pub struct State {
+    sprite: GameObject = GameObject {}
+    mask: GameObject = GameObject {}
+    near: GameObject = GameObject {}
+    mover: GameObject = GameObject {}
+    grower: GameObject = GameObject {}
+    big: GameObject = GameObject {}
+    hidden: GameObject = GameObject {}
+    far: GameObject = GameObject {}
+}
 fn state() -> std.web.Ref<State> { std.web.Ref.from_id<State>(std.web.load<u64>(UnityEngine.stateRoot(29))) }
 
 pub fn RuntimeInitializeOnLoadMethod() {
@@ -35,6 +44,8 @@ fn Driver.Update(mut this: Driver) {
         copy.transform.position = Vector3.new(1, -0.9f32, 5)
         Debug.Log("character clone made")
     }
+    // Each character has two entries: its two skinned meshes have levels.
+    if Time.frameCount == 12 { Debug.Log("tracked ${UnityEngine.renderTrackedFilters()}") }
     if Time.frameCount == 15 {
         let item = GameObject.new("sprite")
         item.transform.position = Vector3.new(0, 0, 5)
@@ -63,4 +74,69 @@ fn Driver.Update(mut this: Driver) {
         Debug.Log("tracked ${UnityEngine.renderTrackedFilters()}")
         Debug.Log("levels pass done")
     }
+    // More than 64 entries: the quarter pass is active, and so is the skip of the level check (src/render/lod.blood).
+    if Time.frameCount == 40 {
+        let model = Resources.Load<GameObject>("models/mannequin")
+        state().edit { s =>
+            for i:i32 in 0..31 {
+                let _ = Object.Instantiate(model, Vector3.new(-30.0f32 + i.to_f32() * 2.0f32, -0.9f32, 60.0f32), Quaternion.identity())
+            }
+            // A reference at 2 units, and one that moves slowly from 3 units to 2.
+            s.near = Object.Instantiate(model, Vector3.new(0, -0.9f32, 2), Quaternion.identity())
+            s.mover = Object.Instantiate(model, Vector3.new(0, -0.9f32, 3), Quaternion.identity())
+            // One that grows two times in place, and one of the new size from the start.
+            s.grower = Object.Instantiate(model, Vector3.new(4, -0.9f32, 10), Quaternion.identity())
+            s.big = Object.Instantiate(model, Vector3.new(4, -0.9f32, 10), Quaternion.identity())
+            s.big.transform.localScale = Vector3.new(2, 2, 2)
+            // One that is hidden first and appears, and one that is there from the start.
+            s.hidden = Object.Instantiate(model, Vector3.new(-4, -0.9f32, 40), Quaternion.identity())
+            s.hidden.SetActive(false)
+            s.far = Object.Instantiate(model, Vector3.new(-4, -0.9f32, 40), Quaternion.identity())
+        }
+    }
+    if Time.frameCount >= 44 && Time.frameCount <= 94 {
+        let step = (Time.frameCount - 44).to_f32()
+        let z = if Time.frameCount == 94 { 2.0f32 } else { 3.0f32 - step * 0.02f32 }
+        state().edit { s => s.mover.transform.position = Vector3.new(0, -0.9f32, z) }
+    }
+    // The changes without a movement: a scale of the root, and a character that appears.
+    if Time.frameCount == 100 {
+        state().edit { s =>
+            s.grower.transform.localScale = Vector3.new(2, 2, 2)
+            s.hidden.SetActive(true)
+        }
+    }
+    // Each character alone: the others stay.
+    if Time.frameCount == 112 { state().edit { s => s.near.SetActive(false) } }
+    if Time.frameCount == 117 {
+        state().edit { s =>
+            s.near.SetActive(true)
+            s.mover.SetActive(false)
+        }
+    }
+    if Time.frameCount == 122 {
+        state().edit { s =>
+            s.mover.SetActive(true)
+            s.grower.SetActive(false)
+        }
+    }
+    if Time.frameCount == 127 {
+        state().edit { s =>
+            s.grower.SetActive(true)
+            s.big.SetActive(false)
+        }
+    }
+    if Time.frameCount == 132 {
+        state().edit { s =>
+            s.big.SetActive(true)
+            s.hidden.SetActive(false)
+        }
+    }
+    if Time.frameCount == 137 {
+        state().edit { s =>
+            s.hidden.SetActive(true)
+            s.far.SetActive(false)
+        }
+    }
+    if Time.frameCount == 142 { state().edit { s => s.far.SetActive(true) } }
 }

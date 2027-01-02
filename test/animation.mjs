@@ -1,10 +1,12 @@
 import {threaded} from './reference/threaded.mjs'
+import {levels, steps, pictures} from './animation/levels.mjs'
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
 import {mkdtempSync, readFileSync, rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 process.chdir(new URL('..',import.meta.url).pathname)
+// node test/animation.mjs golden|steps|pictures|levels: one part (PRD-042); no argument runs all.
 async function animation({glb,wardenGlb,order,golden},a) {
   a ??= await globalThis.create()
   a.__wasm_call_ctors?.()
@@ -35,9 +37,7 @@ const glb=readFileSync(".tools/threeblood/examples/stress/assets/mannequin.glb")
 const wardenGlb=readFileSync("examples/game/assets/Resources/models/warden.glb")
 const order=JSON.parse(readFileSync("test/golden/animation/visual/values.json"))
 const golden=JSON.parse(readFileSync('test/golden/animation/values.json'))
-if(process.argv.includes('--threads')) {
-  await threaded('animation',animation,{glb:[...glb],wardenGlb:[...wardenGlb],order,golden})
-} else {
+async function gold() {
   const dir=mkdtempSync(join(tmpdir(),'ua011-'))
   try {
     const file=join(dir,'poses.wasm')
@@ -45,4 +45,15 @@ if(process.argv.includes('--threads')) {
     const {instance:{exports:a}}=await WebAssembly.instantiate(readFileSync(file))
     await animation({glb,wardenGlb,order,golden},a)
   } finally { rmSync(dir,{recursive:true,force:true}) }
+}
+if(process.argv.includes('--threads')) {
+  await threaded('animation',animation,{glb:[...glb],wardenGlb:[...wardenGlb],order,golden})
+} else {
+  const part=process.argv[2]
+  const parts={golden:gold,steps,pictures,levels}
+  if(part===undefined) { await gold(); await levels() }
+  else {
+    assert.ok(parts[part],'unknown part: '+part)
+    await parts[part]()
+  }
 }

@@ -1,0 +1,88 @@
+// What a game does with a loaded character that draws a level, for test/animation.mjs levels (PRD-042). Each step
+// starts at a fixed frame, and the test reads the triangles and the buffers of the frames in between.
+namespace steps
+pub fn root() {}
+pub struct Driver { component: Component }
+pub struct State {
+    prefab: GameObject
+    morph: GameObject
+    first: GameObject = GameObject {}
+    second: GameObject = GameObject {}
+    frame: i32 = 0
+}
+fn state() -> std.web.Ref<State> { std.web.Ref.from_id<State>(std.web.load<u64>(UnityEngine.stateRoot(29))) }
+
+// Far enough that both parts of the character draw a coarse level.
+const FAR: f32 = 40
+
+pub fn RuntimeInitializeOnLoadMethod() {
+    let camera = GameObject.new("Camera").AddComponent<Camera>()
+    camera.fieldOfView = 60
+    camera.farClipPlane = 1000
+    let at = std.web.cells<u64>(1)
+    std.web.store<u64>(at, std.web.Ref.new(State { prefab: Resources.Load<GameObject>("models/mannequin"), morph: Resources.Load<GameObject>("models/morph") }).id())
+    UnityEngine.setStateRoot(29, at)
+    let _ = GameObject.new("Driver").AddComponent<Driver>()
+}
+
+fn character(prefab: GameObject, x: f32, z: f32) -> GameObject {
+    let item = Object.Instantiate(prefab, Vector3.new(x, -0.9f32, z), Quaternion.identity())
+    item.GetComponent<Animator>().speed = 0.0f32
+    item
+}
+
+fn Driver.Update(mut this: Driver) {
+    state().edit { s =>
+        s.frame += 1
+        let frame = s.frame
+        if frame == 10 { s.first = character(s.prefab, 0, FAR) }
+        // Made and destroyed before its first render.
+        if frame == 16 { Object.DestroyImmediate(character(s.prefab, 1, FAR)) }
+        if frame == 20 { s.first.SetActive(false) }
+        if frame == 24 { s.first.SetActive(true) }
+        // A script reads the mesh and the bounds of a character that draws a level.
+        if frame == 28 {
+            for part in s.first.GetComponentsInChildren<SkinnedMeshRenderer>() {
+                let bones = part.bones.len()
+                let mesh = part.sharedMesh
+                Debug.Log("mesh vertices ${mesh.vertexCount()} indices ${mesh.triangles.len()} bones $bones bounds ${part.bounds.extents.y}")
+            }
+        }
+        // A clone of it. It builds its own body from the mesh of the scripts.
+        if frame == 32 { s.second = Object.Instantiate(s.first) }
+        if frame == 38 { Object.Destroy(s.second) }
+        if frame == 44 { for part in s.first.GetComponentsInChildren<SkinnedMeshRenderer>() { part.sharedMesh.MarkModified() } }
+        // The mesh of the scripts, assigned back: that part leaves the loaded body, and draws the full mesh.
+        if frame == 48 {
+            let parts = s.first.GetComponentsInChildren<SkinnedMeshRenderer>()
+            parts[0].sharedMesh = parts[0].sharedMesh
+        }
+        // A character in a scene of its own, and that scene goes.
+        if frame == 54 {
+            Object.Destroy(s.first)
+            let scene = UnityEngine.SceneManagement.SceneManager.CreateScene("more")
+            let active = UnityEngine.SceneManagement.SceneManager.GetActiveScene()
+            let _ = UnityEngine.SceneManagement.SceneManager.SetActiveScene(scene)
+            s.second = character(s.prefab, 0, FAR)
+            let _ = UnityEngine.SceneManagement.SceneManager.SetActiveScene(active)
+        }
+        if frame == 60 { let _ = UnityEngine.SceneManagement.SceneManager.UnloadSceneAsync(UnityEngine.SceneManagement.SceneManager.GetSceneByName("more")) }
+        // A model with blend shapes gets no levels.
+        if frame == 66 { s.second = character(s.morph, 0, FAR) }
+        // One character and two cameras that want different levels of it.
+        if frame == 72 {
+            Object.Destroy(s.second)
+            s.first = character(s.prefab, 0, 6)
+            let far = GameObject.new("Far").AddComponent<Camera>()
+            far.fieldOfView = 60
+            far.farClipPlane = 1000
+            far.depth = 1
+            far.clearFlags = CameraClearFlags.Depth
+            far.transform.position = Vector3.new(0, 0, -50)
+        }
+        if frame == 150 {
+            Object.Destroy(GameObject.Find("Far"))
+            Object.Destroy(s.first)
+        }
+    }
+}

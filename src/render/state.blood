@@ -2,6 +2,8 @@ namespace UnityEngine
 struct RenderState {
     writeSlots:[RenderWriteSlot;8]=[RenderWriteSlot {};8]
     meshLevels:Vec<RenderMeshLevel> = []
+    // The levels of each skinned geometry that was loaded (src/animation/import.blood).
+    rigLevels:Vec<RigLevels> = []
     // For a level pass that looks at a part of the entries (src/render/lod.blood).
     levelsChanged:bool=false
     levelCamera:u64=0

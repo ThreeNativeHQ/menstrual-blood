@@ -14,6 +14,7 @@ const root = resolve(import.meta.dirname, '..')
 // The parts of a test that run without Unity, a graphics card or quiet time. Each part is a run of its own with its own time limit.
 // A part can be one test of a file. `ui pictures` is not one: it compares with pictures of a real graphics card.
 const parts = {
+  animation: ['golden', 'steps', 'pictures'],
   'app-settings': ['web', 'linux'],
   assets: ['game', 'web', 'ktx2'],
   bridge: ['handle', 'kept', 'scenes'],
@@ -55,6 +56,8 @@ const seconds = {
   'ui classes': 5, math: 6, 'ui text': 5, 'ui yoga': 4, 'cli api': 4, 'ui compare': 3, 'gpu-lock': 2, 'speed round': 1, naming: 1, 'cli package-budget': 1,
   // The parts of pull request 12.
   'bridge handle': 123, 'bridge kept': 210, 'bridge scenes': 329, 'mesh clones': 113, 'mesh holders': 121, 'mesh crowd': 158, 'mesh loaded': 260, 'mesh data': 96,
+  // The parts of pull request 24. No CI run of the branch yet: the seconds of the Debian laptop, 2027-01-01.
+  'animation golden': 16, 'animation steps': 65, 'animation pictures': 143,
 }
 const cost = run => seconds[run.join(' ')] ?? 60
 

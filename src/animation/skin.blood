@@ -23,9 +23,13 @@ struct AnimSkin {
     forceMatrixRecalculationPerRender:bool=false
     vertexBufferTarget:u32=1
     shaderValue:u32=0
+    // The levels of the geometry of a loaded character. The body draws one of them (src/render/lod.blood).
+    levels:Mesh=Mesh.none()
 }
 
 pub fn SkinnedMeshRenderer.setSharedMesh(r:SkinnedMeshRenderer,value:Mesh) {
+    // A loaded character leaves its levels when a script gives it a mesh (src/render/lod.blood).
+    renderLevelsChanged()
     r.record().edit { d =>
         d.imported=false
         d.dirty=true
@@ -110,7 +114,8 @@ pub fn SkinnedMeshRenderer.BakeMesh(r:SkinnedMeshRenderer,mesh:Mesh,useScale:boo
 pub fn SkinnedMeshRenderer.sharedMesh(a:SkinnedMeshRenderer) -> Mesh {
     a.record().edit { d =>
         if d.imported && d.sharedMesh.id==0 {
-            if d.body is .Some(body) { d.sharedMesh=importMesh(body) }
+            // The body can draw a level: the mesh of scripts is the full geometry.
+            if d.body is .Some(body) { d.sharedMesh=importMesh(body,if d.levels.id!=0 { d.levels.geometry } else { body.geometry() }) }
         }
         d.sharedMesh
     }
@@ -149,3 +154,6 @@ fn skinAttributes(geo:three.BufferGeometry,weights:[BoneWeight],quality:SkinQual
     let _=geo.setAttribute("skinIndex",three.Float32BufferAttribute.new(move ids,4.0))
     let _=geo.setAttribute("skinWeight",three.Float32BufferAttribute.new(move factors,4.0))
 }
+
+// For tests: the Mesh that holds the levels of the geometry of a loaded character.
+pub fn meshLevelSource(r:SkinnedMeshRenderer) -> Mesh { r.record().edit { d => d.levels } }

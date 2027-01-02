@@ -1,0 +1,7 @@
+Package {
+    name: "steps"
+    src: "."
+    entry: "steps.root"
+    deps: [Dep { name: "UnityEngine", caps: [] }]
+    caps: []
+}
