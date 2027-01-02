@@ -10,13 +10,13 @@
 
 ## TLDR
 
-One package does all the UI work. An app gives it a `.uxml` file with Tailwind classes and gets triangles back.
+One package does the UI work. An app gives it a `.uxml` file with Tailwind classes and gets triangles back. **Phase 1 decides first if we build it from our code or on a project that exists.**
 
-| Consumer | Its work |
+| Consumer | Its work (the goal, not proven) |
 |---|---|
 | A BloodVolt game | Nothing. The same files and the same Unity names |
-| A ThreeBlood app | One line to show a screen, one line for each event |
-| An app with its own renderer | Send the input, draw one list of triangles, upload one texture |
+| A ThreeBlood app | At most 10 lines for a screen with a button |
+| An app with its own renderer | Send the input, draw a few batches with one documented shader, upload the letter texture and its own images |
 
 ## Why this exists
 
@@ -25,91 +25,81 @@ One package does all the UI work. An app gives it a `.uxml` file with Tailwind c
 | Reason | Evidence |
 |---|---|
 | **An AI can correct its own mistake.** A wrong class stops the build with the file, the line and the nearest name | AC-6 of [PRD-037](../done/PRD-037-game-ui.md) |
-| **It looks like Tailwind without a browser**, on the web and native | 405 of 405 boxes of 10 screens are within 1 pixel of Tailwind in Chromium (PRD-037, AC-5) |
+| **It looks like Tailwind without a browser**, on the web and native | 405 of 405 boxes are within 1 pixel of Tailwind in Chromium (PRD-037, AC-5) |
 | **It is cheap in a game.** A still screen uploads nothing | 0 bytes in 60 still frames (PRD-037, AC-8) |
-| **We found no other Blood project that does this.** `blood-tailwind` makes CSS, and `pkg/ui` has no Tailwind classes | The table under Context |
 
-A small test on 2027-01-02 supports the main reason: four models wrote seven game menus with Tailwind classes in `.uxml`, without our documentation. It also shows a limit. Five files used version 3 names, and the two of Opus 5.6 used version 4 names, which our build rejects today.
+On 2027-01-02, four models wrote seven menus with Tailwind classes in `.uxml` without our documentation. Five files used version 3 names. The two of Opus 5.6 used version 4 names, which our build rejects. The files were not kept, so this is a hint and not proof.
 
-"Blood has no UI toolkit" is not a reason, because `pkg/ui` exists.
+These are not reasons: "Blood has no UI toolkit" and "no Blood UI works with any renderer". Both exist.
 
 ## Context
 
 João, 2027-01-02: move the Tailwind port to its own package and repository, and use it in ThreeBlood too. "It should be a more complete solution." "Any architecture that would give any consumer as little work as possible, UI related."
 
-Read in the code on 2027-01-02. Nothing was built or run for this plan.
+### What exists already
 
-- **The class parser alone is not a UI.** `src/ui/tailwind.blood` (795 lines) uses only `std`. It returns style numbers and draws nothing.
-- **The rest is about 2,900 lines:** `tree.blood` (983), `draw.blood` (1,047), `events.blood` (702), `uxml.blood` (120) and `text.blood` (74). They are in the namespace `UnityEngine`.
-- **Few engine values enter it:** the screen size, scale and safe area, the time, the input state, and the question if a script is alive.
-- **Few engine parts leave it:** the letter texture, and the meshes that `uiFrame` and `uiPatch` make with ThreeBlood.
-- **It shares the clip code with the Canvas** (`ClipVert`, `ClipCell`, `CanvasPending` in `src/canvas/draw.blood`).
-- **It needs two C libraries:** Yoga for the layout (`tools/yoga`) and the font functions in `tools/codecs/font.c`.
+| Project | What it does | What it lacks for us |
+|---|---|---|
+| [hematite](https://github.com/Morphexe/hematite) (MIT) | **The closest one.** Game UI for any renderer: layout, input, a command buffer and a letter atlas | It takes HTML and CSS. No Tailwind classes, no Unity elements. Its README says that it is early, developed on Windows and tested on Linux. The browser is not checked |
+| `pkg/ui` of Blood | A complete toolkit. It can also run without a window and give its drawing data to a host (`ui.web`) | No Tailwind classes, no `.uxml`, no Unity elements. In the browser, its JavaScript draws the text |
+| [blood-tailwind](https://github.com/jamesward/blood-tailwind) (Apache 2.0) | Makes CSS text from Tailwind 4 classes | No layout and no drawing. It could feed hematite |
 
-What exists already:
+An app without its own renderer should use `pkg/ui`, and a web page should use `blood-tailwind`.
 
-| Project | Why it does not replace this |
-|---|---|
-| [blood-tailwind](https://github.com/jamesward/blood-tailwind) | Makes CSS text for a browser, from Tailwind 4. We need numbers for a renderer |
-| `pkg/ui` of Blood | A complete toolkit with its own windows and renderers. It has no Tailwind classes, no `.uxml` and no Unity elements. **An app without its own renderer should use it.** It can also run without a window and give its drawing data to a host (`ui.web`), so Phase 1 checks it first |
+### What our code needs from the engine
 
-So this package is for apps that already draw with their own renderer: games first, then 3D tools and editors.
+Read in the code on 2027-01-02. Count again after PRD-039 merges.
+
+- **Size:** `tailwind.blood` (795 lines) uses only `std`. The tree, drawing, events, `.uxml` reader and text are about 2,900 lines in the namespace `UnityEngine`.
+- **Events call the Unity elements:** `UIElements.EventBase`, `Component`, `uiClick`, `Toggle`, `Slider` and `SliderInt` (`events.blood:41`, `:216-290`). The tree frees `ChangeList` and `UnityEvent` values (`tree.blood:271-276`).
+- **One global state:** `stateRoot(37)` (`tree.blood:178-188`). Two screens of two owners are not possible.
+- **Engine reads:** `Screen`, `Time`, `inputState`, `KeyCode`, the axes `Submit` and `Cancel`, `uiDocuments`, the panel settings and `componentCount(109)`.
+- **Shared with the Canvas:** the clip code and the overlay scene (`src/canvas/draw.blood`), `textCode`, and the font functions of `tools/codecs/font.c`.
+- **A special shader:** the color is packed in the `z` of each vertex (`draw.blood:96`, `:951`). Each image has its own texture, so there are several batches.
+- **Fonts:** `tools/resources` writes them into `src/ui/fonts.blood` only when a game uses the UI. Without that step there is no text.
+- **Class check:** it is in `tools/lower/main.blood`. At run time, a wrong class is ignored without a message.
+- **C libraries:** `tools/link-c` adds Yoga and the font functions to the private `std` of one build. ThreeBlood has no such step for them.
 
 ## Solution
 
 ```text
  .uxml + classes ─┐
- input, size, time ┴─> [ UI package ] ──> triangles + letter texture + events
+ input, size, time ┴─> [ UI package ] ──> batches + letter texture + events
                                                │
-                 ThreeBlood add-on <───────────┤ ready: meshes, texture, host input
+                 ThreeBlood add-on <───────────┤ ready: meshes, shader, host input
                         │                      │
                  BloodVolt: Unity names        └──> another renderer: one draw function
 ```
 
-1. **The package** has the parser, the `.uxml` reader, the tree, the layout, the text, the events and the triangles. It imports no engine and no renderer.
-2. **The ThreeBlood add-on** turns the triangles into meshes and reads the input of the ThreeBlood hosts. ThreeBlood has the one pinned copy of the package in `vendor/`, as it does for `blood-3d-formats`.
-3. **BloodVolt** gets the package through ThreeBlood, so it has no second copy to update. `src/ui/` keeps only the Unity names: `elements.blood`, `style.blood` and `listeners.blood`.
+1. **The package** has the class parser and its checker, the `.uxml` reader, the tree, the layout, the text, the events, the triangles and the font. It imports no engine and no renderer. The caller owns the state.
+2. **The direction turns around.** The package reports events and changes, and `src/ui/` calls the Unity types from them.
+3. **The ThreeBlood add-on** makes meshes from the batches and reads the input of the ThreeBlood hosts. Its names follow Three.js, for example `addEventListener`.
+4. **BloodVolt** keeps only the Unity names in `src/ui/`. It gets the package through the pinned ThreeBlood, so there is one copy.
+5. **All UI work of PRD-039 moves too**, with text input and a "show the keyboard" output.
+6. **An app without a UI pays nothing:** no font, no UI code and no Yoga.
 
-Proposed calls. Phase 1 fixes the final names:
-
-```blood
-// A ThreeBlood app
-let hud = UI.new(renderer, "hud.uxml")
-hud.on("play", "click", { e => startGame() })
-hud.setText("score", "120")
-
-// An app with its own renderer, in each frame
-let frame = ui.frame(Input { width, height, scale, time, pointers, keys })
-if frame.changed { upload(frame) }
-for batch in frame.batches { draw(batch) }
-```
-
-Rules that keep the consumer's work small:
-
-- **Defaults for all:** the font, the scale, the focus keys and the gamepad work without settings.
-- **A still screen costs nothing.** `frame` says what changed, down to the range of vertices, so the partial uploads of today stay.
-- **A wrong class stops the build** with the file, the line and the nearest name, also in ThreeBlood.
-- **The package brings its C libraries** for each target. The consumer compiles no C code.
+Phase 1 fixes the names of the calls. This PRD proposes none, because the listener form is not proven in the compiler.
 
 ## Non-Goals
 
-- New elements, new classes or Tailwind 4 names. This PRD moves code. The version 4 names are a small change of their own.
+- New elements, new classes or Tailwind 4 names. The version 4 names are a small change of their own.
 - Web pages, and apps without a renderer.
 - The Canvas and `RectTransform` of Unity.
-- The text field of [PRD-039](PRD-039-touch-controls.md).
 
 ## Acceptance Criteria
 
-- [ ] AC-1 [local] A BloodVolt game with a UI needs no change, and its screens are the same. — proof: `node test/ui.mjs` with all its parts, also `pictures`, in the browser and on Linux — Evidence: pending.
-- [ ] AC-2 [local] A ThreeBlood example shows a `.uxml` menu, and a click on its button calls the app, in the browser and on Linux. Its UI code has at most 10 lines. — proof: a new `test/ui.mjs` in ThreeBlood — Evidence: pending.
-- [ ] AC-3 [local] A program without ThreeBlood and without BloodVolt gets the boxes of the 10 reference screens within 1 pixel, and its own draw function shows one of them. — proof: the test of the new repository, with `test/golden/ui/tailwind.json` — Evidence: pending.
-- [ ] AC-4 [local] A misspelled class stops the build of a ThreeBlood app with the file, the line and a suggestion. — proof: the `check` part of the ThreeBlood test — Evidence: pending.
-- [ ] AC-5 [local] The UI is not slower than on `main` in three alternating pairs, and a still screen uploads 0 bytes. — proof: `tools/speed-gate --round ui` and `node test/ui.mjs still` — Evidence: pending.
+- [ ] AC-1 [local] A BloodVolt game with a UI needs no change. Its pictures equal those of `main` pixel for pixel, and its input works in the browser, on Linux and on Android. — proof: `node test/ui.mjs`, `ui-input.mjs`, `canvas.mjs`, `language.mjs` and `forms.mjs`, then `node test/platforms.mjs ui` and `node test/cli.mjs package`, `clean` and `export`, with no changed assertion — Evidence: pending.
+- [ ] AC-2 [local] A ThreeBlood example shows a `.uxml` menu that matches its reference picture. A real mouse click and a real tap through the host call the app, in the browser and on Linux. All its UI lines, with frame and resize, are at most 10. — proof: a new `test/ui.mjs` in ThreeBlood — Evidence: pending.
+- [ ] AC-3 [local] A program that depends only on the package gets the boxes of all screens of `test/golden/ui/tailwind.json` within 1 pixel. The pictures of its own draw function pass `test/ui/compare.mjs` for `hud` and `shapes`. — proof: the test of the package — Evidence: pending.
+- [ ] AC-4 [local] A wrong class and an unknown element stop the build of a ThreeBlood app, and the program of AC-3 gets them as a message. Each has the file, the line and the nearest name. — proof: the `check` part of both tests — Evidence: pending.
+- [ ] AC-5 [local] CPU p50 and GPU p50 of the `ui` case are not above `main` in three alternating pairs, and a still screen uploads 0 bytes. The comparison with Unity is not part of this. — proof: `tools/speed-gate blood ui` in a checkout of `main` and in the branch, and `node test/ui.mjs still` — Evidence: pending.
+- [ ] AC-6 [local] A BloodVolt game and a ThreeBlood app without a UI grow by at most 1%. — proof: `node test/ui.mjs unused`, and the size of `app.wasm` of both before and after — Evidence: pending.
 
 ## Blocked on
 
 - The run on macOS and iOS — unblocked by a Mac, or by paid GitHub jobs.
-- The name and the public release of the new repository — unblocked by João. The proposal is `blood-game-ui`, private at first. `blood-ui` is taken on GitHub, and `ui` is the name of the Blood package.
+- The name of the new repository and its public release — unblocked by João. The proposal is `blood-game-ui`. The UI code is public already in this repository.
+- The ThreeBlood release that has the add-on — unblocked by João.
 
 ## Integration Ledger
 
@@ -117,48 +107,53 @@ Rules that keep the consumer's work small:
 |---|---|---|---|
 | UI package | `src/player.blood:37` → `uiFrame` → the package | The engine-free part of `src/ui/` moves. No copy stays | AC-1, AC-3 |
 | ThreeBlood add-on | The frame of a ThreeBlood app → add-on → the package | Takes the mesh code of `src/ui/draw.blood`. BloodVolt calls it too | AC-1, AC-2 |
-| Class check | `tools/lower/build` in both projects | Reads the parser from the pinned package | AC-4 |
-| Yoga and font libraries | `tools/libraries`, `tools/package` | They come from the package | AC-1, AC-3 |
+| Class and element check | `tools/lower` in both projects → the checker of the package | The check in `tools/lower/main.blood` moves | AC-4 |
+| Yoga, font functions, fonts | `tools/libraries`, `tools/package`, `tools/resources`, and the build tools of ThreeBlood | Phase 1 decides who owns `font.c`, because the Canvas uses it too | AC-1, AC-6 |
 
 ## Decisions
 
 - 2027-01-02 (João): a complete UI package, and not only the class parser.
-- 2027-01-02 (João): ThreeBlood gets it too. It is an add-on beside the Three.js names, because Three.js has no such API.
-- 2027-01-02 (agent): cut inside BloodVolt first, and make the new repository after that. The existing tests then prove the cut before a second project depends on it.
+- 2027-01-02 (João): ThreeBlood gets it too. It is an add-on, because Three.js has no such API.
+- 2027-01-02 (João): the plan stays open for a later release. The agent chose v0.4.0, after PRD-039, because both change the same files.
+- 2027-01-02 (agent): cut inside BloodVolt first, and make the new repository after that. The existing tests then prove the cut.
 - 2027-01-02 (agent): Tailwind stays at 3.4, so the reference results stay valid.
+- 2027-01-02 (judge, fresh agent): rejected the first text. This text has the changes: real proofs for AC-1 and AC-5, the couplings, the C libraries, AC-6, and hematite.
 
 ## Execution Phases
 
-#### Phase 1: The UI runs without `UnityEngine`, inside this repository
+#### Phase 1: Decide what to build on
 **Status:** NOT STARTED
-**Files:** a new package folder, `src/ui/`, `src/canvas/draw.blood`, `tools/workspace`, `tools/lower/build`, `test/language.mjs`
-**Implementation:**
-1. Check `pkg/ui` without a window as the base: one reference screen, its boxes and its speed. Write the result under Decisions. Continue with our code unless `pkg/ui` gives the same boxes at the same speed.
-2. Move the parser, the `.uxml` reader, the tree, the text, the events and the triangles to the folder.
-3. Replace the reads of `Screen`, `Time` and `inputState` with one input value for each frame.
-4. Keep script ownership out: a listener has an owner number, and the engine answers if that owner is alive.
-5. Move the clip code to the package. The Canvas uses it from there.
-6. Measure the speed here. Stop and ask João if it is slower.
-- [ ] The package has no `UnityEngine` and no `three` name, and the UI tests pass on it — proof: `node test/ui.mjs`, `tools/speed-gate --round ui` — covers AC-1, AC-5.
+**Files:** none that stay. Spikes outside the engines, and the results in this PRD
+**Implementation:** at most one day for each step.
+1. **Base:** draw the reference screen `mainmenu` with hematite and with `pkg/ui`, in the browser and on Linux. One of them becomes the base only if all boxes are within 1 pixel, the text needs no JavaScript of ours, and the CPU time is not above our `ui` case. The Unity names must still be possible on it.
+2. **C libraries:** a clean program depends on a package with Yoga and `font.c`, and builds for the browser, Linux, Windows and Android. Record each line that the consumer adds. More than one dependency line: stop and ask João.
+3. **Listeners:** a compiler example shows which form works, a function or a lambda that holds a value.
+- [ ] The base, the owner of `font.c`, the listener form and the public names are under Decisions, each with its measured result — proof: the spike commands and results in this PRD — covers the risks of AC-2, AC-3 and AC-5.
 
-#### Phase 2: ThreeBlood shows a screen with one line
+#### Phase 2: The UI runs without `UnityEngine`, inside this repository
 **Status:** NOT STARTED
-**Files:** the new repository, and in ThreeBlood `vendor/`, `src/addons/`, `tools/lower/`, `test/ui.mjs` and one example. Here: `tools/threeblood.version`, `src/ui/`
-**Implementation:**
-1. Make the repository from the folder, with the licenses of Yoga, stb, Inter and Tailwind.
-2. Copy it into ThreeBlood with the commit in its README, and write the add-on.
-3. Release ThreeBlood, pin that version here as its own change, and delete the folder of Phase 1 and the mesh code.
-- [ ] The ThreeBlood example works, and BloodVolt uses the same copy — proof: `node test/ui.mjs` in both projects — covers AC-1, AC-2, AC-4.
+**Files:** a new package folder, `src/ui/`, `src/canvas/`, `tools/workspace`, `tools/lower/`, `tools/resources`, `tools/libraries`, `tools/package`, `test/`
+**Implementation:** these steps are for our own code as the base. With another base, rewrite this phase first.
+1. Write the program of AC-3 first. It shapes the interface before ThreeBlood does.
+2. Turn the calls to the Unity elements around, and give the state to the caller.
+3. Replace the engine reads with one input value for each frame: pointers, wheel, keys, gamepad, text, size, scale, safe area and time.
+4. Move the code, the checker and the font. The Canvas uses the clip code from the package.
+5. Measure the speed. If it is slower, stop and ask João.
+- [ ] The program of AC-3 builds with the package as its only dependency, and BloodVolt passes its tests on the same code — proof: the commands of AC-1, AC-3 and AC-5 — covers AC-1, AC-3, AC-5.
 
-#### Phase 3: Another renderer can use it
+#### Phase 3: Its own repository, and ThreeBlood shows a screen
 **Status:** NOT STARTED
-**Files:** the new repository: one example, its test and the README
-**Implementation:** write a small example with its own draw function, and a README. The README opens with the reason, then shows the example: "**AIs already know Tailwind. Now they can build your game UI with it.** Write a screen with Tailwind classes, and get triangles for your own renderer. No browser and no CSS." After that it gives the supporting reasons of [Why this exists](#why-this-exists), each with its proof. It also says when `pkg/ui` or `blood-tailwind` is the better choice.
-- [ ] The example builds from a clean clone and passes its test — proof: the test command of the new repository — covers AC-3.
+**Files:** the new repository. In ThreeBlood: `vendor/`, the add-on, `tools/workspace`, `tools/web/build`, `tools/native/build`, `tools/package`, `tools/lower/`, one example and its test. Here: `tools/threeblood.version`, `src/ui/`
+**Implementation:**
+1. Write a PRD in ThreeBlood for its part, with a line in its release file. The work there follows its rules.
+2. Make the repository from the folder, with the licenses of Yoga, stb, Inter and Tailwind.
+3. Write its README. It opens with the reason: "**AIs already know Tailwind. Now they can build your game UI with it.**" Then it shows the program of AC-3, the supporting reasons with their proof, and when hematite, `pkg/ui` or `blood-tailwind` is the better choice.
+4. Copy the package into ThreeBlood with its commit, and write the add-on.
+5. After the ThreeBlood release, pin it here as its own change, with the pictures and the benchmarks before and after. Then use the add-on here, and delete the folder of Phase 2 and the mesh code.
+- [ ] The ThreeBlood example works, and BloodVolt uses the same copy — proof: the commands of AC-1, AC-2, AC-4 and AC-6 — covers AC-1, AC-2, AC-4, AC-6.
 
 ## Risks
 
-- **Duplicate work:** `pkg/ui` of Blood is larger and maintained by others. If it passes the check of Phase 1, only the classes, the `.uxml` reader and the Unity names stay ours.
-- **C libraries in a package:** it is not proven that a Blood package can bring Yoga for each target without work for the consumer. Phase 1 tries it first.
-- **Listeners:** the build makes a call for each script method (`tools/lower`). ThreeBlood apps have no such scripts, so they use a function or a lambda.
-- **Open UI work:** PRD-039 edits the same files, so it merges first.
+- **Duplicate work:** hematite with Tailwind classes could reach the same goal with less code of ours. Phase 1 answers this before anything moves.
+- **Large change to working code:** BloodVolt games gain nothing directly, so AC-1 and AC-5 stop a worse result.
+- **A new ThreeBlood version brings all its other changes too**, for example a new Blood compiler.
