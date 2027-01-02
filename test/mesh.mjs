@@ -6,7 +6,7 @@
 //   node test/mesh.mjs data       the mesh data parts (not levels)
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { browser } from './reference/browser.mjs'
@@ -43,11 +43,16 @@ function allocates(bytes) {
 }
 
 // AC-5, GPU side: a frame writes the vertex buffer of the changed mesh once, and makes no buffer. ThreeBlood keeps
-// position and normal in one buffer: 24 bytes a vertex.
-async function uploads() {
+// position and normal in one buffer, 24 bytes a vertex. For a material without normals it keeps only positions, 12 bytes.
+async function uploads(shader, size) {
   const root = mkdtempSync(join(tmpdir(), 'ua008-web-'))
   try {
-    execFileSync(resolve('tools/web/build'), [resolve('test/mesh/upload')], { cwd: root, stdio: 'inherit' })
+    cpSync('test/mesh/upload', join(root, 'app'), { recursive: true })
+    for (const [file, text] of [['project.json', '{ "scaffold": 1 }\n'], ['AGENTS.md', ''], ['CLAUDE.md', '']]) writeFileSync(join(root, 'app', file), text)
+    const main = join(root, 'app/main.blood'), source = readFileSync(main, 'utf8')
+    assert.ok(source.includes('"Unlit/Color"'))
+    writeFileSync(main, source.replace('"Unlit/Color"', JSON.stringify(shader)))
+    execFileSync(resolve('tools/web/build'), [join(root, 'app')], { cwd: root, stdio: 'inherit' })
     await browser(join(root, 'dist'), async page => {
       await ready(page)
       for (let i = 0; i < 5; i++) await page.evaluate(time => window.tick(time), i * 16)
@@ -59,12 +64,12 @@ async function uploads() {
           return { bytes: window.stats.uploadBytes - uploadBytes, buffers: window.stats.buffers - buffers }
         }, i * 16))
       }
-      const vertices = 100000 * 24
+      const vertices = 100000 * size
       for (const f of frames) {
-        assert.ok(f.bytes >= vertices && f.bytes < vertices + 4096, `a frame uploads ${f.bytes} bytes for ${vertices} of vertices`)
+        assert.ok(f.bytes >= vertices && f.bytes < vertices + 4096, `${shader}: a frame uploads ${f.bytes} bytes for ${vertices} of vertices`)
         assert.equal(f.buffers, 0)
       }
-      console.log(`a frame uploads ${frames[0].bytes} bytes: ${vertices} of vertices once, no new buffer`)
+      console.log(`${shader}: a frame uploads ${frames[0].bytes} bytes: ${vertices} of vertices once, no new buffer`)
     }, hook)
   } finally { rmSync(root, { recursive: true, force: true }) }
 }
@@ -96,7 +101,8 @@ async function data() {
   const bytes = build(), module = new WebAssembly.Module(bytes)
   allocates(bytes)
   compare(module, 'meshBuffers', JSON.parse(readFileSync('test/golden/mesh/buffers/values.json', 'utf8')))
-  await uploads()
+  await uploads('Unlit/Color', 12)
+  await uploads('Standard', 24)
   compare(module, 'meshes', JSON.parse(readFileSync('test/golden/mesh/values.json', 'utf8')))
   compare(module, 'lines', JSON.parse(readFileSync('test/golden/mesh/lines/values.json', 'utf8')))
 }

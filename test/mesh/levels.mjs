@@ -70,8 +70,8 @@ export function frames(page) {
 
 // The triangles of the three levels of the sphere of test/mesh/levels/.
 const FULL = 64 * 128 * 2, QUARTER = FULL / 16
-// The vertex buffer of each level: position and normal, 24 bytes for each vertex.
-const LEVELS = [65 * 129, 33 * 65, 17 * 33].map(v => v * 24)
+// The vertex buffer of each level. The material has no light, so ThreeBlood keeps only the position: 12 bytes for each vertex.
+const LEVELS = [65 * 129, 33 * 65, 17 * 33].map(v => v * 12)
 
 export async function crowd() {
     const root = mkdtempSync(join(tmpdir(), 'ua042-crowd-'))

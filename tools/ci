@@ -68,7 +68,7 @@ function tests(arg) {
       const log = join(dir, name + '.log')
       const fd = openSync(log, 'w')
       const began = performance.now()
-      const result = spawnSync(process.execPath, [join('test', test + '.mjs'), ...args], { cwd: root, stdio: ['ignore', fd, fd], timeout: 600000 })
+      const result = spawnSync(process.execPath, [join('test', test + '.mjs'), ...args], { cwd: root, stdio: ['ignore', fd, fd], timeout: 900000 })
       closeSync(fd)
       const seconds = ((performance.now() - began) / 1000).toFixed(1)
       if (result.status === 0) {
