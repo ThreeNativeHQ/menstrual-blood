@@ -1,0 +1,147 @@
+// The scenes of PRD-046 where the game draws, or changes something, between the cameras of a frame. The same variants as main.blood.
+// 7 a callback before the camera draws the scene, 8 a stack with two numbers of samples, 9 a camera by hand and one of the
+// engine, 10 a stack and then, in the next frame, one camera by hand that keeps the picture, 11 GL before the second camera
+// of a stack, 12 a new scale between the cameras of a stack, 13 GL outside the rectangle of its camera, 14 GL after bloom,
+// 15 a callback that destroys its camera and the next one. 16 allowMSAA changes in each frame, 17 a chain is on in each
+// second frame. 18 to 21 a second camera that needs or clears the depth of the first: without the flag, with a smaller
+// rectangle, a third camera, and one that clears the depth in a smaller rectangle. 22 a camera switches its flag off.
+// 23 a world camera with a chain and a weapon camera that draws plain over it (depth clear only), 24 the same with the
+// plain camera first and the chain camera second, 25 scene 17 with an object of a transmissive material.
+namespace dynamicResolution
+
+pub struct Order { component: Component, frame: i32 = 0 }
+pub struct OrderStatics { chained: bool = false, scene: i32 = 0, scale: f32 = 1, first: Camera = Camera {}, second: Camera = Camera {}, mark: Option<Material> = .None }
+
+fn order(scene: i32, scale: f32, base: Camera, on: bool) {
+    Order.scene = scene
+    Order.scale = scale
+    Order.first = base
+    Order.mark = .Some(paint(Color.new(1, 0, 1)))
+    if scene == 7 { ThreeBlood.onBeforeRender(whole) }
+    if scene == 8 { Screen.SetMSAASamples(4) }
+    if scene == 14 { ThreeBlood.onBeforeRender(skip); ThreeBlood.onAfterRender(compose); Camera.onPostRender = square }
+    if scene == 8 || scene == 10 || scene == 11 || scene == 12 || scene == 15 {
+        base.cullingMask = 1
+        block(Vector3.new(0.4, 0.2, 9), Vector3.new(2.2, 1.4, 1), -12, Color.new(0.8, 0.8, 0.2), 8)
+        let over = eye(Rect.new(0, 0, 1, 1), 1, Color.black, on)
+        over.clearFlags = CameraClearFlags.Depth
+        over.cullingMask = 256
+        over.allowMSAA = scene != 8
+        Order.second = over
+    }
+    if scene == 9 || scene == 13 { Order.second = eye(Rect.new(0.62, 0.55, 0.33, 0.4), 1, Color.new(0.35, 0.1, 0.15), on) }
+    if scene == 9 { base.enabled = false }
+    if scene == 11 { Camera.onPreRender = squareSecond }
+    if scene == 12 { Camera.onPostRender = rescale }
+    if scene == 13 { Camera.onPostRender = band }
+    if scene == 15 { Camera.onPostRender = destroy }
+    if scene == 16 { Screen.SetMSAASamples(4) }
+    if scene == 17 || scene == 25 { ThreeBlood.renderer().edit { r => r.toneMapping = three.ACESFilmicToneMapping }; ThreeBlood.onBeforeRender(flip) }
+    if scene == 25 { glass() }
+    if scene == 23 || scene == 24 {
+        ThreeBlood.renderer().edit { r => r.toneMapping = three.ACESFilmicToneMapping }
+        ThreeBlood.onBeforeRender(skipChain)
+        ThreeBlood.onAfterRender(composeChain)
+        block(Vector3.new(0.4, 0.2, 9), Vector3.new(2.2, 1.4, 1), -12, Color.new(0.8, 0.8, 0.2), 8)
+        base.depth = if scene == 23 { 0 } else { 1 }
+        base.cullingMask = 1
+        let plain = eye(Rect.new(0, 0, 1, 1), if scene == 23 { 1 } else { 0 }, Color.black, on)
+        plain.clearFlags = CameraClearFlags.Depth
+        plain.cullingMask = 256
+        Order.second = plain
+    }
+    if scene >= 18 && scene < 22 {
+        base.cullingMask = 1
+        block(Vector3.new(0.4, 0.2, 9), Vector3.new(2.2, 1.4, 1), -12, Color.new(0.8, 0.8, 0.2), 8)
+        let part = Rect.new(0.3, 0.3, 0.4, 0.4)
+        let whole = Rect.new(0, 0, 1, 1)
+        let over = eye(if scene == 19 || scene == 21 { part } else { whole }, 1, Color.black, scene != 18 && on)
+        over.clearFlags = if scene == 20 || scene == 21 { CameraClearFlags.Depth } else { CameraClearFlags.Nothing }
+        over.cullingMask = 256
+        if scene == 20 {
+            block(Vector3.new(0.4, 0.2, 10), Vector3.new(5, 0.8, 1), 0, Color.new(0.2, 0.9, 0.2), 9)
+            let third = eye(whole, 2, Color.black, false)
+            third.clearFlags = CameraClearFlags.Nothing
+            third.cullingMask = 512
+        }
+    }
+    GameObject.new("Order").AddComponent<Order>()
+}
+fn Order.Update(mut this: Order) {
+    this.frame += 1
+    if Order.scene == 9 { let first = Order.first; first.Render() }
+    if Order.scene == 10 {
+        let alone = this.frame % 2 == 0
+        let first = Order.first
+        let second = Order.second
+        first.enabled = !alone
+        second.enabled = !alone
+        if alone { second.Render() }
+        if Order.scale < 1 { ScalableBufferManager.ResizeBuffers(if alone { 0.8f32 } else { 0.5f32 }, if alone { 0.8f32 } else { 0.5f32 }) }
+        Debug.Log(if alone { "order alone" } else { "order stack" })
+    }
+    if Order.scene == 12 { ScalableBufferManager.ResizeBuffers(Order.scale, Order.scale) }
+    if Order.scene == 15 { Debug.Log("order frame") }
+    if Order.scene == 16 { let first = Order.first; first.allowMSAA = this.frame % 2 == 0 }
+    if Order.scene == 17 || Order.scene == 25 { Order.chained = this.frame % 2 == 0 }
+    if Order.scene == 22 && this.frame == 3 { let first = Order.first; first.allowDynamicResolution = false }
+    if Order.scene == 16 || Order.scene == 17 || Order.scene == 23 || Order.scene == 24 || Order.scene == 25 {
+        let (geometries, programs) = ThreeBlood.renderer().edit { r => (r.info.memory.geometries, r.info.memory.programs) }
+        Debug.Log("memory $geometries $programs")
+    }
+}
+fn flip(camera: Camera) {
+    if Order.chained { ThreeBlood.skipScene(); compose(camera) }
+}
+// A glass cube. The Unity API has no transmissive material, so it is a ThreeBlood material on a Unity object.
+fn glass() {
+    let material = three.MeshPhysicalNodeMaterial.new()
+    material.setTransmission(1.0)
+    material.setThickness(0.5)
+    material.setRoughness(0.08)
+    let g = GameObject.CreatePrimitive(PrimitiveType.Cube)
+    g.transform.position = Vector3.new(0.3f32, -0.2f32, 5)
+    g.transform.localScale = Vector3.new(1.5f32, 1.8f32, 0.15f32)
+    g.GetComponent<MeshRenderer>().sharedMaterial = Material.fromNode(material)
+}
+fn chainCamera(camera: Camera) -> bool { camera.depth == if Order.scene == 24 { 1 } else { 0 } }
+fn skipChain(camera: Camera) { if chainCamera(camera) { skip(camera) } }
+fn composeChain(camera: Camera) { if chainCamera(camera) { compose(camera) } }
+fn whole(camera: Camera) {
+    ThreeBlood.renderer().edit { r => r.render(ThreeBlood.scene(), camera.object3D()) }
+    ThreeBlood.skipScene()
+}
+// A square at the lower left of the picture.
+fn square(camera: Camera) {
+    if Order.mark is .Some(m) { let _ = m.SetPass(0) }
+    GL.Begin(GL.QUADS)
+    GL.Vertex3(-3, -1.5, 5)
+    GL.Vertex3(-3, -1, 5)
+    GL.Vertex3(-2, -1, 5)
+    GL.Vertex3(-2, -1.5, 5)
+    GL.End()
+}
+fn squareSecond(camera: Camera) { if camera.depth == 1 { square(camera) } }
+fn rescale(camera: Camera) { if camera.depth == 0 { ScalableBufferManager.ResizeBuffers(0.8, 0.8) } }
+// A band over the screen, from the camera at the upper right.
+fn band(camera: Camera) {
+    if camera.depth != 1 { return }
+    if Order.mark is .Some(m) { let _ = m.SetPass(0) }
+    GL.PushMatrix()
+    GL.LoadOrtho()
+    GL.Viewport(Rect.new(0, 0, Screen.width.to_f32(), Screen.height.to_f32()))
+    GL.Begin(GL.QUADS)
+    GL.Vertex3(0.1, 0.7, 0)
+    GL.Vertex3(0.1, 0.8, 0)
+    GL.Vertex3(0.9, 0.8, 0)
+    GL.Vertex3(0.9, 0.7, 0)
+    GL.End()
+    GL.PopMatrix()
+}
+fn destroy(camera: Camera) {
+    if Time.frameCount < 12 || camera.depth != 0 { return }
+    let second = Order.second
+    Object.DestroyImmediate(second.gameObject)
+    Object.DestroyImmediate(camera.gameObject)
+    Debug.Log("order destroyed")
+}

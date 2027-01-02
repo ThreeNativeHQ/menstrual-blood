@@ -25,7 +25,7 @@ export async function browser(root, run, before, phone, watch) {
     } catch {
       res.writeHead(404).end()
     }
-  }).listen(0, '127.0.0.1')
+  }).listen(Number(process.env.WEB_PORT ?? 0), '127.0.0.1')
   await once(server, 'listening')
   let chrome
   try {

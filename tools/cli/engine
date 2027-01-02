@@ -492,7 +492,10 @@ api_search() {
             print "Sources"
             print "  folder: " root
             print "Own features"
-            print "  None yet."
+            print "  NetworkDriver.Connect(url, payload): an online server by its web address, over UDP with a WebSocket fallback"
+            print "  NetworkDriver.GetTransport: the path that a connection uses"
+            print "  NetworkSettings.WithApplicationProtocol: the name and version of your game protocol"
+            print "  NetworkSettings.WithServerCertificateHash: a local test server with its own certificate"
             exit 0
         }
 

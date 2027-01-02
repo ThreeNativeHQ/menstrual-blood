@@ -1,0 +1,95 @@
+// A client that the test drives as a host does: it gives the records of a frame and reads the commands.
+namespace game
+
+pub struct Client {}
+pub struct ClientStatics {
+    driver: NetworkDriver = NetworkDriver {}
+    link: NetworkConnection = NetworkConnection {}
+    mate: NetworkConnection = NetworkConnection {}
+    pipes: Vec<NetworkPipeline> = []
+    log: str = ""
+    quiet: bool = false
+}
+fn text(at: u64, count: u64) -> str { std.web.bytes(at, count).into_str() ?? "" }
+
+// Channels: one letter for each pipeline after the first channel, r for reliable and u for unreliable.
+@export("connect") pub fn connect(urlAt: u64, url: u64, tokenAt: u64, token: u64, kindsAt: u64, kinds: u64, hashAt: u64, hash: u64) -> u32 {
+    RuntimeInitializeOnLoadMethod()
+    if Client.driver.IsCreated { Client.driver.Dispose() }
+    let settings = NetworkSettings.new()
+    settings.WithApplicationProtocol("test/1")
+    if hash > 0 { settings.WithServerCertificateHash(text(hashAt, hash)) }
+    Client.driver = NetworkDriver.Create(settings)
+    Client.pipes.Clear()
+    Client.pipes.push(NetworkPipeline.Null)
+    for letter in text(kindsAt, kinds).chars() {
+        Client.pipes.push(if letter == 'r' { Client.driver.CreatePipeline(typeof(ReliableSequencedPipelineStage)) } else { Client.driver.CreatePipeline(typeof(NullPipelineStage)) })
+    }
+    Client.link = Client.driver.Connect(text(urlAt, url), text(tokenAt, token))
+    if Client.link.IsCreated { 1u32 } else { 0u32 }
+}
+fn name(s: NetworkConnection.State) -> str { match s { .Disconnected => "Disconnected", .Disconnecting => "Disconnecting", .Connecting => "Connecting", .Connected => "Connected" } }
+
+// One frame of the host. With `update` 1 the game reads its network, as in Update. With 2 it leaves the events.
+@export("frame") pub fn frame(time: f64, update: u32, mut output: [u32]) -> u32 {
+    three.setTime(time)
+    three.gpu.receive(mut output)
+    UnityEngine.networkFrame()
+    if update != 0 {
+        Client.driver.ScheduleUpdate().Complete()
+        if update == 2 { return three.gpu.flush(mut output, 1, 1, 1, 1) }
+        let from = NetworkConnection {}
+        let reader = DataStreamReader {}
+        let pipe = NetworkPipeline.Null
+        let type = Client.driver.PopEvent(mut from, mut reader, mut pipe)
+        while type != NetworkEvent.Type.Empty {
+            let line = if type == NetworkEvent.Type.Connect { "Connect" } else if type == NetworkEvent.Type.Disconnect { "Disconnect ${reader.ReadByte()}" } else {
+                let channel = 0
+                for i: u64 in 0..Client.pipes.len() { if Client.pipes[i] == pipe { channel = i + 1 } }
+                "Data $channel ${reader.ReadInt()} of ${reader.Length}"
+            }
+            Client.log = "${Client.log}$line ${name(Client.driver.GetConnectionState(from))}\n"
+            type = Client.driver.PopEvent(mut from, mut reader, mut pipe)
+        }
+    }
+    three.gpu.flush(mut output, 1, 1, 1, 1)
+}
+// Sends a number and then `extra` bytes. Gives the result of BeginSend or EndSend.
+@export("say") pub fn say(channel: u32, value: i32, extra: u32) -> i32 {
+    let writer = DataStreamWriter {}
+    let code = Client.driver.BeginSend(Client.pipes[channel.to_u64() - 1], Client.link, mut writer)
+    if code != 0 { return code }
+    writer.WriteInt(value)
+    for i: u32 in 0..extra { writer.WriteByte(0) }
+    Client.driver.EndSend(writer)
+}
+@export("leave") pub fn leave() -> i32 { Client.driver.Disconnect(Client.link) }
+// The state, the path and the most bytes of a message of each channel.
+@export("state") pub fn state() -> u64 {
+    let path = match Client.driver.GetTransport(Client.link) { .None => "None", .WebTransport => "WebTransport", .WebSocket => "WebSocket" }
+    let line = "${name(Client.driver.GetConnectionState(Client.link))} $path"
+    for i: u64 in 0..Client.pipes.len() { line = "$line ${Client.driver.GetMaxSupportedPayloadSize(Client.link, Client.pipes[i])}" }
+    give(line)
+}
+// The events since the last call.
+@export("log") pub fn log() -> u64 {
+    let text = Client.log
+    Client.log = ""
+    give(text)
+}
+// The work of a frame without a network.
+@export("idle") pub fn idle() { UnityEngine.networkFrame() }
+@export("queued") pub fn queued() -> i32 { Client.driver.GetEventQueueSizeForConnection(Client.link) }
+// A second connection of the same driver.
+@export("mate") pub fn mate(urlAt: u64, url: u64) { Client.mate = Client.driver.Connect(text(urlAt, url), "me") }
+// Reads all events of one connection with PopEventForConnection. Gives their count, or -1 when a number is not the next one.
+@export("drain") pub fn drain(second: u32) -> i32 {
+    let link = if second != 0 { Client.mate } else { Client.link }
+    let count = 0i32
+    let reader = DataStreamReader {}
+    while Client.driver.PopEventForConnection(link, mut reader) != NetworkEvent.Type.Empty {
+        if reader.ReadInt() != count { return -1 }
+        count += 1
+    }
+    count
+}

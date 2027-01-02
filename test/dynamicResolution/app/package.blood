@@ -1,0 +1,7 @@
+Package {
+    name: "dynamicResolution"
+    src: "."
+    entry: "dynamicResolution.root"
+    deps: [Dep { name: "threeblood", caps: [] }, Dep { name: "UnityEngine", caps: [] }]
+    caps: []
+}

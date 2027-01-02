@@ -6,7 +6,7 @@ export async function ready(page) {
 }
 
 export function hook(page) { return page.addInitScript(() => {
-  window.stats = {calls:0, buffers:0, uploadBytes:0, draws:0, imports:0, textures:0, pipelines:0}
+  window.stats = {calls:0, buffers:0, uploadBytes:0, draws:0, imports:0, textures:0, texturesDestroyed:0, pipelines:0}
   window.contexts = []
   const raf = window.requestAnimationFrame
   window.requestAnimationFrame = callback => {
@@ -37,6 +37,10 @@ export function hook(page) { return page.addInitScript(() => {
   const {createBuffer, createTexture} = GPUDevice.prototype, {writeBuffer, writeTexture} = GPUQueue.prototype
   GPUDevice.prototype.createBuffer = function (...args) { window.stats.buffers++; return createBuffer.apply(this, args) }
   GPUDevice.prototype.createTexture = function (...args) { window.stats.textures++; return createTexture.apply(this, args) }
+  if (window.GPUTexture) {
+    const destroyTexture = GPUTexture.prototype.destroy
+    GPUTexture.prototype.destroy = function (...args) { window.stats.texturesDestroyed++; return destroyTexture.apply(this, args) }
+  }
   GPUQueue.prototype.writeBuffer = function (...args) { window.stats.uploadBytes += args[4]; return writeBuffer.apply(this, args) }
   // Texture uploads count too: the data is a view of the app's memory, so its length is the bytes uploaded.
   GPUQueue.prototype.writeTexture = function (...args) { window.stats.uploadBytes += args[1].byteLength; return writeTexture.apply(this, args) }

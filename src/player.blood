@@ -20,6 +20,7 @@ pub fn Player.new(width: f64, height: f64) -> Player {
     Player { scene, camera: three.PerspectiveCamera.new(60.0, width / height, 0.3, 1000.0), renderer:shared, previous:three.time() }
 }
 pub fn Player.frame(mut player: Player, time: f64) {
+    networkFrame()
     // The game starts when the files of assets/Resources are in memory.
     // The host sends the size and the density of the window only once, so the input goes on during that time.
     if assetsPending() { inputFrame(0.0f32); player.previous=time; return }
@@ -53,6 +54,7 @@ pub fn Player.frame(mut player: Player, time: f64) {
         }
     }
     let pending=renderState().edit { s => s.manual.len() }
+    if dynamicOn() { dynamicFrame(renderState().edit { s => s.manual.clone() },player.cameras.clone()) }
     for i:u64 in 0..pending {
         let c=renderState().edit { s => s.manual[i] }
         if alive(c.id) { renderCamera(mut player,c,false) }
@@ -64,7 +66,7 @@ pub fn Player.frame(mut player: Player, time: f64) {
         c.beginRender()
         renderCamera(mut player,c,true)
     }
-    canvasOverlay()
+    dynamicOverlay()
     graphicsEndFrame()
     player.renderer.edit { r => textureReadFrame(mut r) }
     scriptEndOfFrame()
@@ -83,13 +85,17 @@ fn renderCamera(mut player:Player,c:Camera,automatic:bool) {
         if automatic { Camera.SetupCurrent(Camera {}) }
         return
     }
-    let r=c.pixelRect()
+    let area=c.area()
+    // WebGPU counts rows from the top.
+    let r=Rect.new(area.x,c.surface().y-area.y-area.height,area.width,area.height)
     let target=textureCameraTarget(c.renderTarget(),r)
-    player.renderer.edit { renderer =>
+    let scaled=player.renderer.edit { renderer =>
         if target is .None { renderer.setViewport(r.x.to_f64(),r.y.to_f64(),r.width.to_f64(),r.height.to_f64()) }
         renderer.setRenderTarget(target)
         renderClear(c,mut renderer)
+        let scaled=target is .None && dynamicBegin(c,area,mut renderer)
         c.executeEvents(mut renderer,true)
+        scaled
     }
     ribbonsDraw(c)
     player.renderer.edit { renderer => particleDraw(player.scene,c,mut renderer) }
@@ -103,6 +109,7 @@ fn renderCamera(mut player:Player,c:Camera,automatic:bool) {
     if sky is .Some(_) { player.scene.setBackgroundNode(.None) }
     lightShadowLayers(c)
     let skip=bridgeBefore(c)
+    if scaled { dynamicDrawn(skip) }
     // A callback can change a renderer of a group for this camera.
     instancingFrame()
     // A destroyed camera draws nothing and has nothing to end. The state of the frame goes back all the same.
@@ -111,6 +118,7 @@ fn renderCamera(mut player:Player,c:Camera,automatic:bool) {
         if !skip { player.renderer.edit { renderer => renderer.render(player.scene,node) } }
         bridgeAfter(c)
     }
+    if scaled { dynamicChained() }
     if sky is .Some(_) { player.scene.setBackgroundNode(sky) }
     renderStyle(style,false)
     if alive(c.id) {
@@ -118,6 +126,7 @@ fn renderCamera(mut player:Player,c:Camera,automatic:bool) {
         if automatic { c.endRender() }
         if alive(c.id) { renderOverlay(c) }
     } else if automatic { Camera.SetupCurrent(Camera {}) }
+    if scaled { dynamicCopy() }
     if target is .Some(_) { player.renderer.edit { renderer => renderer.setRenderTarget(.None) } }
 }
 pub fn Player.resize(mut player: Player, width: f64, height: f64) {

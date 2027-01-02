@@ -25,6 +25,29 @@ Name your own code as a Unity developer does: `PlayerController`, `EnemySpawner`
 
 Add it with `gameObject.AddComponent<Mover>()`. `RuntimeInitializeOnLoadMethod` in `main.blood` makes the first scene.
 
+## Play online
+
+A game is a client of your server, with the names of Unity Transport. It tries UDP (WebTransport) first and then a WebSocket:
+
+    // Start
+    let settings = NetworkSettings.new()
+    settings.WithApplicationProtocol("my-game/1")
+    this.driver = NetworkDriver.Create(settings)
+    this.reliable = this.driver.CreatePipeline(typeof(ReliableSequencedPipelineStage))
+    this.link = this.driver.Connect("https://play.example.com/match", "player token")
+
+    // Update
+    this.driver.ScheduleUpdate().Complete()
+    let from = NetworkConnection {}
+    let reader = DataStreamReader {}
+    let type = this.driver.PopEvent(mut from, mut reader)
+    while type != NetworkEvent.Type.Empty {
+        if type == NetworkEvent.Type.Data { Debug.Log("got ${reader.ReadInt()}") }
+        type = this.driver.PopEvent(mut from, mut reader)
+    }
+
+Send after `NetworkEvent.Type.Connect`: `BeginSend(this.reliable, this.link, mut writer)`, `writer.WriteInt(1)`, `EndSend(writer)`. `NetworkPipeline.Null` is for positions: a message of it can get lost. Call `this.driver.Dispose()` in `OnDestroy`. Check each number that comes from the server before you use it as an index.
+
 ## Files
 
 - `scripts/`: one file for each script, with the same `namespace` line as `main.blood`.

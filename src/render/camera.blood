@@ -73,7 +73,7 @@ fn Camera.data(c:Camera) -> u64 { componentData(Component { id:c.id }) }
 fn Camera.settings(c:Camera) -> RenderCamera { std.web.load<RenderCamera>(c.data()) }
 pub fn Camera.aspect(c:Camera) -> f32 {
     let a=c.settings().aspect
-    if a>0.0 { a } else { let r=c.pixelRect(); r.width/r.height }
+    if a>0.0 { a } else { let r=c.area(); r.width/r.height }
 }
 pub fn Camera.transform(c:Camera) -> Transform { Component { id:c.id }.transform() }
 pub fn Camera.setAspect(c:Camera,value:f32) {
@@ -249,30 +249,46 @@ pub fn Camera.setTargetTexture(c:Camera,value:RenderTexture) {
     s.buffer=RenderTexture {}
     std.web.store<RenderCamera>(c.data(),s)
 }
-pub fn Camera.pixelRect(c:Camera) -> Rect {
+// The rectangle in pixels of the surface. pixelRect differs for a target texture with useDynamicScale.
+fn Camera.area(c:Camera) -> Rect {
     let r=c.rect()
     let s=c.surface()
     Rect.new(r.x*s.x,r.y*s.y,r.width*s.x,r.height*s.y)
+}
+pub fn Camera.pixelRect(c:Camera) -> Rect {
+    let r=c.area()
+    if c.renderTarget().id!=0 {
+        let f=c.dynamicFactors()
+        if f.x<1.0 || f.y<1.0 { return Rect.new(dynamicPixels(r.x,f.x),dynamicPixels(r.y,f.y),dynamicPixels(r.width,f.x),dynamicPixels(r.height,f.y)) }
+    }
+    r
 }
 pub fn Camera.setPixelRect(c:Camera,value:Rect) {
     let s=c.surface()
     c.setRect(Rect.new(value.x/s.x,value.y/s.y,value.width/s.x,value.height/s.y))
 }
-pub fn Camera.pixelWidth(c:Camera) -> i32 { c.pixelRect().width.to_i32() }
-pub fn Camera.pixelHeight(c:Camera) -> i32 { c.pixelRect().height.to_i32() }
+pub fn Camera.pixelWidth(c:Camera) -> i32 { c.area().width.to_i32() }
+pub fn Camera.pixelHeight(c:Camera) -> i32 { c.area().height.to_i32() }
 pub fn Camera.ScreenToViewportPoint(c:Camera,position:Vector3) -> Vector3 {
-    let r=c.pixelRect()
+    let r=c.area()
     vec((position.x-r.x)/r.width,(position.y-r.y)/r.height,position.z)
 }
 pub fn Camera.ViewportToScreenPoint(c:Camera,position:Vector3) -> Vector3 {
-    let r=c.pixelRect()
+    let r=c.area()
     vec(r.x+position.x*r.width,r.y+position.y*r.height,position.z)
 }
+// Rays and world points use whole pixels of the rectangle, unlike ScreenToViewportPoint (measured in Unity).
+fn Camera.screenToView(c:Camera,position:Vector3) -> Vector3 {
+    let r=c.area()
+    vec((position.x-r.x)/c.pixelWidth().to_f32(),(position.y-r.y)/c.pixelHeight().to_f32(),position.z)
+}
 pub fn Camera.ScreenToWorldPoint(c:Camera,position:Vector3,eye:i32=2) -> Vector3 {
-    c.ViewportToWorldPoint(c.ScreenToViewportPoint(position),eye)
+    c.ViewportToWorldPoint(c.screenToView(position),eye)
 }
 pub fn Camera.WorldToScreenPoint(c:Camera,position:Vector3,eye:i32=2) -> Vector3 {
-    c.ViewportToScreenPoint(c.WorldToViewportPoint(position,eye))
+    let r=c.area()
+    let p=c.WorldToViewportPoint(position,eye)
+    vec(r.x+p.x*c.pixelWidth().to_f32(),r.y+p.y*c.pixelHeight().to_f32(),p.z)
 }
 pub fn Camera.depth(c:Camera) -> f32 { c.settings().depth }
 pub fn Camera.setDepth(c:Camera,value:f32) {
@@ -330,11 +346,9 @@ pub fn Camera.ViewportPointToRay(c:Camera,pos:Vector3,eye:i32=2) -> Ray {
     Ray.new(origin,if c.orthographic() { t.forward() } else { Vector3.op_Subtraction(origin,t.position()) })
 }
 pub fn Camera.ScreenPointToRay(c:Camera,pos:Vector3,eye:i32=2) -> Ray {
-    c.ViewportPointToRay(c.ScreenToViewportPoint(pos),eye)
+    c.ViewportPointToRay(c.screenToView(pos),eye)
 }
 pub fn Camera.ResetAspect(c:Camera) { c.setAspect(0.0) }
-pub fn Camera.scaledPixelWidth(c:Camera) -> i32 { c.pixelWidth() }
-pub fn Camera.scaledPixelHeight(c:Camera) -> i32 { c.pixelHeight() }
 pub fn Camera.FieldOfViewToFocalLength(fieldOfView:f32,sensorSize:f32) -> f32 {
     sensorSize*0.5/Mathf.Tan(fieldOfView*0.00872664626)
 }

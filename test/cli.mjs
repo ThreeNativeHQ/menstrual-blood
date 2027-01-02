@@ -294,7 +294,13 @@ function api() {
     const groupLines = groups.trimEnd().split('\n')
     const ownAt = groupLines.indexOf('Own features')
     assert.ok(ownAt >= 0, 'api lists Own features:\n' + groups)
-    assert.deepEqual(groupLines.slice(ownAt), ['Own features', '  None yet.'], 'Own features has only the empty note')
+    const own = groupLines.slice(ownAt + 1).map(line => line.trim().split(': ')[0])
+    assert.deepEqual(own, ['NetworkDriver.Connect(url, payload)', 'NetworkDriver.GetTransport', 'NetworkSettings.WithApplicationProtocol', 'NetworkSettings.WithServerCertificateHash'], 'the list of Own features')
+    for (const word of ['websocket', 'webtransport', 'udp', 'multiplayer', 'server']) {
+        const found = ok(['api', word], {cwd: game})
+        for (const name of [...own.slice(1), 'NetworkDriver.Connect(d: NetworkDriver, url: str, payload: str = "")'])
+            assert.ok(found.includes(name), `api ${word} finds ${name}:\n${found}`)
+    }
     assert.ok(groups.includes('api raycast') && groups.includes('api bloom'), 'api shows example searches')
     const guides = [...groups.matchAll(/^\s+(?:language|threeblood|sculpt|ui): (.+)$/gm)].map(match => match[1].trim())
     assert.equal(guides.length, 4, 'api prints the paths of the four guides:\n' + groups)

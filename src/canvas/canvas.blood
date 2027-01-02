@@ -396,7 +396,7 @@ fn canvasPixelRect(c:Canvas) -> Rect {
         if d.renderMode==RenderMode.ScreenSpaceCamera {
             let cam=Camera { id:d.worldCamera }
             if cam.id!=0 {
-                let r=cam.pixelRect()
+                let r=cam.area()
                 return Rect { x:r.x,y:r.y,width:r.width,height:r.height }
             }
         }
@@ -435,7 +435,7 @@ fn canvasWorldScale(c:Canvas) -> f32 {
     if d.renderMode==RenderMode.ScreenSpaceOverlay { return s }
     let cam=Camera { id:d.worldCamera }
     if cam.id==0 { return s }
-    let r=cam.pixelRect()
+    let r=cam.area()
     let px=if r.height>0.0f32 { r.height } else { 1.0f32 }
     let target=cam.targetTexture()
     let full=if target.id!=0 { target.height().to_f32() } else { Screen.height().to_f32() }
