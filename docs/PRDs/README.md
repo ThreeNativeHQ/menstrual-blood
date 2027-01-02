@@ -16,6 +16,7 @@ An open plan is in the folder of its subject. A finished or rejected one moves t
 | [005](unity-api/PRD-005-math.md) | `unity-api/` | Math: vectors, quaternions, matrices, curves, random | [v1.0.0](../releases/v1.0.0.md) | 001 | Sonnet 5.6 high |
 | [031](unity-api/PRD-031-lighting-differences.md) | `unity-api/` | In progress · Seven differences in light and materials that a game shows | [v1.0.0](../releases/v1.0.0.md) | — | DeepSeek V4.1 Flash max |
 | [039](unity-api/PRD-039-touch-controls.md) | `unity-api/` | Gestures, text field, joystick and vibration | [v0.4.0](../releases/v0.4.0.md) | 038 | Opus 5.6 high |
+| [059](unity-api/PRD-059-ui-package.md) | `unity-api/` | The game UI is a package that any Blood renderer can use | [v0.4.0](../releases/v0.4.0.md) | 037, 038, 039 | Opus 5.6 high |
 | [049](assets/PRD-049-addressables.md) | `assets/` | A game loads an asset when it needs it, and frees it after that | [v0.3.0](../releases/v0.3.0.md) | 015, ThreeBlood 040 | Sonnet 5.6 high |
 | [050](assets/PRD-050-streamed-audio.md) | `assets/` | A music clip set to Streaming plays without a full decode | [v0.3.0](../releases/v0.3.0.md) | 013, 015, ThreeBlood 041 | Sonnet 5.6 high |
 | [051](assets/PRD-051-world-streaming.md) | `assets/` | A large world loads around the player | [v0.3.0](../releases/v0.3.0.md) | 049 | Opus 5.6 high |
