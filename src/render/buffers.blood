@@ -213,12 +213,14 @@ pub fn ComputeBuffer.EndWrite<T>(b:ComputeBuffer,countWritten:i32) { b.buffer.Un
 
 pub fn Mesh.GetVertexBuffer(mesh:Mesh,index:i32) -> GraphicsBuffer {
     assert index>=0 && index<mesh.vertexBufferCount()
+    meshDropLevels(mesh)
     let stride=mesh.GetVertexBufferStride(index)
     GraphicsBuffer { id:std.web.Ref.new(RenderBufferData {
         target:mesh.vertexBufferTarget() | GraphicsBuffer_Target.CopySource,usage:0,stride,mesh:.Some(mesh),stream:index
     }).id() }
 }
 pub fn Mesh.GetIndexBuffer(mesh:Mesh) -> GraphicsBuffer {
+    meshDropLevels(mesh)
     let stride=mesh.read { s => if s.wide { 4i32 } else { 2i32 } }
     GraphicsBuffer { id:std.web.Ref.new(RenderBufferData {
         target:mesh.indexBufferTarget(),usage:0,stride,mesh:.Some(mesh),stream: -1

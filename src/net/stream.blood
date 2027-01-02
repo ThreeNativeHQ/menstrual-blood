@@ -1,0 +1,121 @@
+// The bytes of a network message. DataStreamWriter and DataStreamReader are the names of Unity.Collections. Numbers are
+// little endian. test/network/unity/Streams.cs records what Unity writes and reads.
+namespace UnityEngine
+
+/// Writes the values of a network message, for NetworkDriver.BeginSend and EndSend.
+pub struct DataStreamWriter {
+    data: Vec<u8> = []
+    capacity: u64 = 0
+    made: bool = false
+    failed: bool = false
+    // The connection and the channel of BeginSend.
+    link: u32 = 0
+    channel: u32 = 0
+}
+/// Memory of a native container. This engine frees it by itself.
+pub enum Allocator { Invalid, None, Temp, TempJob, Persistent }
+
+pub fn DataStreamWriter.new(length: i32, allocator: Allocator = .Temp) -> DataStreamWriter {
+    DataStreamWriter { capacity: std.num.max(length, 0).to_u64(), made: true }
+}
+pub fn DataStreamWriter.IsCreated(w: DataStreamWriter) -> bool { w.made }
+pub fn DataStreamWriter.Capacity(w: DataStreamWriter) -> i32 { w.capacity.to_i32() }
+pub fn DataStreamWriter.Length(w: DataStreamWriter) -> i32 { w.data.len().to_i32() }
+pub fn DataStreamWriter.LengthInBits(w: DataStreamWriter) -> i32 { w.Length() * 8 }
+/// True after a write that did not fit. EndSend then returns an error.
+pub fn DataStreamWriter.HasFailedWrites(w: DataStreamWriter) -> bool { w.failed }
+pub fn DataStreamWriter.IsLittleEndian() -> bool { true }
+pub fn DataStreamWriter.Clear(mut w: DataStreamWriter) { w.data.clear(); w.failed = false }
+pub fn DataStreamWriter.Flush(mut w: DataStreamWriter) {}
+/// The bytes that the writer has now, as a copy.
+pub fn DataStreamWriter.AsNativeArray(w: DataStreamWriter) -> Vec<u8> { w.data.clone() }
+
+// A value that does not fit changes nothing.
+fn DataStreamWriter.room(mut w: DataStreamWriter, count: u64) -> bool {
+    if w.data.len() + count > w.capacity { w.failed = true; return false }
+    true
+}
+fn DataStreamWriter.put(mut w: DataStreamWriter, bits: u64, count: u64, big: bool = false) -> bool {
+    if !w.room(count) { return false }
+    for i: u64 in 0..count {
+        let shift = (if big { count - 1 - i } else { i }) * 8
+        w.data.push(((bits >> shift) & 255).to_u8())
+    }
+    true
+}
+pub fn DataStreamWriter.WriteByte(mut w: DataStreamWriter, value: u8) -> bool { w.put(value.to_u64(), 1) }
+pub fn DataStreamWriter.WriteBytes(mut w: DataStreamWriter, value: Vec<u8>) -> bool {
+    if !w.room(value.len()) { return value.len() == 0 }
+    for b in value { w.data.push(b) }
+    true
+}
+pub fn DataStreamWriter.WriteShort(mut w: DataStreamWriter, value: i16) -> bool { w.put(netBits(value.to_i64()), 2) }
+pub fn DataStreamWriter.WriteUShort(mut w: DataStreamWriter, value: u16) -> bool { w.put(value.to_u64(), 2) }
+pub fn DataStreamWriter.WriteInt(mut w: DataStreamWriter, value: i32) -> bool { w.put(netBits(value.to_i64()), 4) }
+pub fn DataStreamWriter.WriteUInt(mut w: DataStreamWriter, value: u32) -> bool { w.put(value.to_u64(), 4) }
+pub fn DataStreamWriter.WriteLong(mut w: DataStreamWriter, value: i64) -> bool { w.put(netBits(value), 8) }
+pub fn DataStreamWriter.WriteULong(mut w: DataStreamWriter, value: u64) -> bool { w.put(value, 8) }
+pub fn DataStreamWriter.WriteFloat(mut w: DataStreamWriter, value: f32) -> bool { w.put(value.to_bits().to_u64(), 4) }
+pub fn DataStreamWriter.WriteDouble(mut w: DataStreamWriter, value: f64) -> bool { w.put(value.to_bits(), 8) }
+pub fn DataStreamWriter.WriteShortNetworkByteOrder(mut w: DataStreamWriter, value: i16) -> bool { w.put(netBits(value.to_i64()), 2, true) }
+pub fn DataStreamWriter.WriteUShortNetworkByteOrder(mut w: DataStreamWriter, value: u16) -> bool { w.put(value.to_u64(), 2, true) }
+pub fn DataStreamWriter.WriteIntNetworkByteOrder(mut w: DataStreamWriter, value: i32) -> bool { w.put(netBits(value.to_i64()), 4, true) }
+pub fn DataStreamWriter.WriteUIntNetworkByteOrder(mut w: DataStreamWriter, value: u32) -> bool { w.put(value.to_u64(), 4, true) }
+
+/// Reads the values of a network message that NetworkDriver.PopEvent gives.
+pub struct DataStreamReader {
+    data: Vec<u8> = []
+    at: u64 = 0
+    made: bool = false
+    failed: bool = false
+}
+pub fn DataStreamReader.new(array: Vec<u8>) -> DataStreamReader { DataStreamReader { data: array.clone(), made: true } }
+pub fn DataStreamReader.IsCreated(r: DataStreamReader) -> bool { r.made }
+pub fn DataStreamReader.Length(r: DataStreamReader) -> i32 { r.data.len().to_i32() }
+pub fn DataStreamReader.GetBytesRead(r: DataStreamReader) -> i32 { r.at.to_i32() }
+pub fn DataStreamReader.GetBitsRead(r: DataStreamReader) -> i32 { r.at.to_i32() * 8 }
+/// True after a read behind the end of the message. That read gives 0 and does not move the reader.
+pub fn DataStreamReader.HasFailedReads(r: DataStreamReader) -> bool { r.failed }
+pub fn DataStreamReader.IsLittleEndian() -> bool { true }
+pub fn DataStreamReader.Flush(mut r: DataStreamReader) {}
+pub fn DataStreamReader.SeekSet(mut r: DataStreamReader, pos: i32) {
+    if pos < 0 || pos.to_u64() > r.data.len() { r.failed = true } else { r.at = pos.to_u64() }
+}
+
+fn DataStreamReader.take(mut r: DataStreamReader, count: u64, big: bool = false) -> u64 {
+    if r.at + count > r.data.len() { r.failed = true; return 0 }
+    let bits: u64 = 0
+    for i: u64 in 0..count {
+        let shift = (if big { count - 1 - i } else { i }) * 8
+        bits = bits | (r.data[r.at + i].to_u64() << shift)
+    }
+    r.at += count
+    bits
+}
+pub fn DataStreamReader.ReadByte(mut r: DataStreamReader) -> u8 { r.take(1).to_u8() }
+/// Fills the whole array. Without enough bytes it fills the array with 0.
+pub fn DataStreamReader.ReadBytes(mut r: DataStreamReader, mut array: Vec<u8>) {
+    let fits = r.at + array.len() <= r.data.len()
+    for i: u64 in 0..array.len() { array[i] = if fits { r.data[r.at + i] } else { 0u8 } }
+    if fits { r.at += array.len() } else { r.failed = true }
+}
+pub fn DataStreamReader.ReadShort(mut r: DataStreamReader) -> i16 { netSigned(r.take(2), 16).to_i16() }
+pub fn DataStreamReader.ReadUShort(mut r: DataStreamReader) -> u16 { r.take(2).to_u16() }
+pub fn DataStreamReader.ReadInt(mut r: DataStreamReader) -> i32 { netSigned(r.take(4), 32).to_i32() }
+pub fn DataStreamReader.ReadUInt(mut r: DataStreamReader) -> u32 { r.take(4).to_u32() }
+pub fn DataStreamReader.ReadLong(mut r: DataStreamReader) -> i64 { netSigned(r.take(8), 64) }
+pub fn DataStreamReader.ReadULong(mut r: DataStreamReader) -> u64 { r.take(8) }
+pub fn DataStreamReader.ReadFloat(mut r: DataStreamReader) -> f32 { f32.from_bits(r.take(4).to_u32()) }
+pub fn DataStreamReader.ReadDouble(mut r: DataStreamReader) -> f64 { f64.from_bits(r.take(8)) }
+pub fn DataStreamReader.ReadShortNetworkByteOrder(mut r: DataStreamReader) -> i16 { netSigned(r.take(2, true), 16).to_i16() }
+pub fn DataStreamReader.ReadUShortNetworkByteOrder(mut r: DataStreamReader) -> u16 { r.take(2, true).to_u16() }
+pub fn DataStreamReader.ReadIntNetworkByteOrder(mut r: DataStreamReader) -> i32 { netSigned(r.take(4, true), 32).to_i32() }
+pub fn DataStreamReader.ReadUIntNetworkByteOrder(mut r: DataStreamReader) -> u32 { r.take(4, true).to_u32() }
+
+// The two's complement bits of a signed number, and back from the low `size` bits.
+fn netBits(value: i64) -> u64 { if value >= 0 { value.to_u64() } else { ~((-(value + 1)).to_u64()) } }
+fn netSigned(bits: u64, size: u64) -> i64 {
+    if (bits >> (size - 1)) & 1 == 0 { return bits.to_i64() }
+    let low = if size == 64 { ~bits } else { ~bits & ((1u64 << size) - 1) }
+    -(low.to_i64()) - 1
+}

@@ -32,7 +32,6 @@
   "supportsCubemapArrayTextures": 0,
   "supportsDepthAttachmentAsInputAttachment": 0,
   "supportsDepthFetchInRenderPass": 0,
-  "supportsDynamicResolution": 0,
   "supportsGeometryShaders": 0,
   "supportsGraphicsFence": 0,
   "supportsIndirectArgumentsBuffer": 0,

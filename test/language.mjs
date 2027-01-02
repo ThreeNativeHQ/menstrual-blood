@@ -75,6 +75,7 @@ try {
   const hash = createHash('sha256')
   for (const file of readdirSync('tools/lower').filter(name => name.endsWith('.blood')).sort()) hash.update(readFileSync('tools/lower/'+file))
   hash.update(readFileSync('src/ui/tailwind.blood'))
+  hash.update(readFileSync('tools/lower/build'))
   const lower = resolve('.blood/lower-'+hash.digest('hex').slice(0,12))
   const failure = spawnSync(lower,['rewrite','src/engine.blood','--',...files],{cwd:work,encoding:'utf8'})
   assert.notEqual(failure.status,0)

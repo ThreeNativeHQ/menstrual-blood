@@ -1,5 +1,5 @@
 // Resources, JSON and saved data against values that Unity wrote (PRD-015).
-import {test} from 'node:test'
+import {test as declare} from 'node:test'
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
 import {readFileSync,writeFileSync,mkdirSync,mkdtempSync,rmSync,readdirSync,statSync,cpSync} from 'node:fs'
@@ -9,6 +9,17 @@ import {inflateSync} from 'node:zlib'
 import {resolve} from 'node:path'
 import {browser} from './reference/browser.mjs'
 import {hook,ready} from './reference/gpu.mjs'
+
+// Three parts, so that each stays below the time limit of one run. Without an argument all run.
+//   node test/assets.mjs                 all three parts
+//   node test/assets.mjs game|web|ktx2   one part: the tests in Node and the restart on Linux, the restart in the
+//                                        browser, or the KTX2 and vertex color pictures
+const part=process.argv[2]
+assert.ok(part===undefined || ['game','web','ktx2'].includes(part),'unknown part: '+part)
+const runs=name=>part===undefined || part===name
+// The part of the tests that follow. A test of another part is not declared.
+let group='game'
+const test=(...args)=>{ if(runs(group)) declare(...args) }
 
 const golden=JSON.parse(readFileSync('test/golden/assets/values.json'))
 // The files of Resources are next to the Unity case. A build takes a copy of an app with them: Blood takes no links.
@@ -115,13 +126,16 @@ function app(name,into) {
     for(const [name,bytes] of Object.entries(compressed)) writeFileSync(join(dir,`assets/Resources/models/compressed_${name}.glb`),bytes)
     return dir
 }
-const dir=mkdtempSync(join(tmpdir(),'ua015-'))
-let wasm
-try {
-    const file=join(dir,'assets.wasm')
-    execFileSync('tools/runtime/build',[app('app',dir),'assetcase.root',file],{stdio:'inherit'})
-    wasm=new WebAssembly.Module(readFileSync(file))
-} finally { rmSync(dir,{recursive:true,force:true}) }
+// Only the tests in Node use this build.
+function headless() {
+    const dir=mkdtempSync(join(tmpdir(),'ua015-'))
+    try {
+        const file=join(dir,'assets.wasm')
+        execFileSync('tools/runtime/build',[app('app',dir),'assetcase.root',file],{stdio:'inherit'})
+        return new WebAssembly.Module(readFileSync(file))
+    } finally { rmSync(dir,{recursive:true,force:true}) }
+}
+const wasm=runs('game') ? headless() : undefined
 // One instance is one run of the game.
 function game() {
     const e=new WebAssembly.Instance(wasm).exports
@@ -228,8 +242,165 @@ test('a glTF character is a prefab and 100 clones share its meshes and materials
     for(const [name,[seen,at]] of Object.entries(files(game()).values('gem')))near(seen,at,name)
     assert.equal(files(game()).e.drawn(),16,'a player draws a rig beside a texture')
 })
-const run=game()
-const json=run.values('json'), prefs=run.values('prefs'), texts=run.values('text')
+test('a copy keeps a disabled renderer disabled',()=>{
+    const got=files(game()).values('disabled')
+    for(const kind of ['character','skin','mesh'])
+        assert.deepEqual(got[kind],[true,0,0,true,0],kind+': the original draws, its copy draws nothing, has no enabled renderer, draws all when enabled; the original stays disabled')
+})
+
+// What Unity 6000.7 does with a clone: test/copies/unity, measured with tools/oracle/run.
+const copies=()=>JSON.parse(readFileSync(new URL('golden/copies/values.json',import.meta.url)))
+test('a copy shares materials, and no property block, tint or material instance',()=>{
+    const got=files(game()).values('materials'),unity=copies()
+    for(const kind of ['mesh','skin','character']) {
+        assert.deepEqual(got[kind+'.copy'],[unity.block[1],true,'shared'],kind+': the copy has no block and draws the shared asset')
+        assert.deepEqual(got[kind+'.original'],[true,true,true,'tinted',true],kind+': the original keeps its blocks and its color')
+        assert.deepEqual(got[kind+'.changed'],[true,true,'tinted'],kind+': the copy has its own color')
+    }
+    assert.deepEqual(got.instance,[unity.shared[1],...unity.instance,unity.color[0]==='255,0,0'],'Renderer.material of the copy')
+    assert.deepEqual(got.list,[true,true],'two materials')
+    assert.deepEqual(got.text,[true,true,true],'TextMesh: same text, own text and own mesh')
+})
+
+test('a copy of a collider or a camera has its own values',()=>{
+    const got=files(game()).values('others'),unity=copies()
+    assert.deepEqual(got.surface,[...unity.surface,true],'Collider.material of the copy')
+    assert.deepEqual(got.camera,[unity.camera[0]===0,unity.camera[1]===0],'the copy has no cull distances and no command buffers')
+    assert.deepEqual(got.cameraAfter,[unity.cameraAfter[0]===7,unity.cameraAfter[1]===1],'the original keeps its own')
+    assert.deepEqual(got.lod,[true,true,true],'the LODGroup of the copy has its own levels and renderers')
+})
+
+test('a copy of a realtime probe renders its own cube',()=>{
+    assert.deepEqual(files(game()).values('probe').probe,[true,true,true])
+})
+
+test('a copy of a character in the scene draws, has its own bones and plays',()=>{
+    assert.deepEqual(files(game()).values('flag'),{drawn:[2,4],own:[true,true]},'a skin that a script made')
+    const got=files(game()).values('copies')
+    for(const name of ['mannequin','warden']) {
+        const [one]=got[name+'.drawn']
+        assert.ok(one>0,name+': the character of the prefab draws nothing')
+        assert.deepEqual(got[name+'.drawn'],[one,2*one,3*one],name+': triangles of the character, its copy and the copy of the copy')
+        assert.deepEqual(got[name+'.bones'],[true,true,true,true],name+': own bones')
+        assert.deepEqual(got[name+'.plays'],[true,true,2*one],name+': the copy plays after the original is destroyed')
+        assert.deepEqual(got[name+'.inactive'],[false,one,2*one,true,true],name+': the copy of an inactive character')
+        assert.equal(got[name+'.gone'],0,name+': a destroyed copy stays in the picture')
+    }
+})
+// A run of `count` copies, and the memory that it holds: its size less what it can still give out, in 4 KiB blocks.
+function spawned(kind,count) {
+    const run=kind<2||kind===6 ? files(game()) : game()
+    const at=Number(run.e.spawn(kind,count)), length=new DataView(run.e.memory.buffer).getUint32(at,true)
+    const got=JSON.parse(new TextDecoder().decode(new Uint8Array(run.e.memory.buffer,at+4,length)))
+    const size=run.e.memory.buffer.byteLength
+    let free=0
+    while(run.e.memory.buffer.byteLength===size) { run.e.cells(4096n); free+=4096 }
+    return {...got,used:size-free}
+}
+test('a destroyed copy keeps no memory, and the other copies still draw',()=>{
+    const names=['a character in the scene','a character from a prefab','two materials','an LODGroup','a property block','a camera','a skin that left its rig']
+    const wrong=[]
+    for(const [kind,name] of names.entries()) {
+        const few=spawned(kind,20), many=spawned(kind,200)
+        // 32 KiB for the free blocks that do not fit: the smallest leak that this found was 52 KiB for 180 copies.
+        if(many.used-few.used>32*1024) wrong.push(`${name}: ${many.used-few.used} bytes stay after 180 more copies`)
+        assert.deepEqual(many.memory,few.memory,name+': geometries and programs')
+        const n=few.drawn[kind===1?1:2]
+        assert.ok(n>0,name+' draws nothing')
+        for(const got of [few,many]) {
+            assert.deepEqual(got.drawn,kind===1?[2*n,n,0]:[3*n,2*n,n],name+': triangles of the original and two copies, as they go')
+            assert.equal(got.plays[0]??got.plays,true,name+': the last copy plays')
+        }
+    }
+    assert.deepEqual(wrong,[])
+})
+const heldBy=kind=>{
+    const run=files(game()), at=Number(run.e.held(kind)), length=new DataView(run.e.memory.buffer).getUint32(at,true)
+    return JSON.parse(new TextDecoder().decode(new Uint8Array(run.e.memory.buffer,at+4,length)))
+}
+test('a game keeps its own meshes and the handles that it got, after Destroy',()=>{
+    for(const [kind,where] of ['Renderer.object3D()','a bone'].entries()) {
+        const got=heldBy(kind)
+        assert.deepEqual([got.gone,got.moved],[0,12],`a box under ${where}: gone with its owner, and drawn under another`)
+    }
+    assert.deepEqual(heldBy(2).kept,[true,true,true,true,true],'Renderer.object3D() and Camera.object3D() after Destroy')
+})
+test('a game keeps its own camera after CopyFrom, when the source is destroyed',()=>{
+    const [left]=copies().copyFrom
+    assert.deepEqual(heldBy(3).copied,[left,left+1,true])
+})
+test('a game keeps its own frame when a callback destroys the camera that draws',()=>{
+    assert.deepEqual(heldBy(4).drawn,[12,1])
+})
+test('a game keeps its own picture when only the MeshRenderer is destroyed',()=>{
+    const [before,after]=copies().rendererDestroyed, got=heldBy(5)
+    assert.deepEqual([before,after],['255,255,255','0,0,0'],'Unity')
+    assert.deepEqual([got.with,got.without,got.again],[12,0,[12,true]])
+})
+test('a shared material list stays when one of its meshes goes or changes',()=>{
+    assert.deepEqual(heldBy(6).list,[true,36])
+})
+test('a character lives on after one of its skin renderers is destroyed',()=>{
+    // The game goes on. (The skin of a destroyed renderer still draws, as on main.)
+    assert.equal(heldBy(7).lives[0],true)
+})
+test('Camera.current is no camera after the one that draws is destroyed',()=>{
+    assert.deepEqual(heldBy(8).current,[true,0])
+})
+test('a camera can be destroyed in onPreCull, onPreRender and onPostRender',()=>{
+    for(const which of [14,15,16,17]) assert.deepEqual(heldBy(which).callback,[true,0],'case '+which)
+})
+test('a destroyed tinted skin renderer is not drawn, and leaves the shared material on its node',()=>{
+    // The material is the shared one, the skin's triangles are gone, and the new cube adds its 12.
+    assert.deepEqual(heldBy(18).skin,[true,true,true,12])
+})
+test('a tinted skin whose GameObject is destroyed is not drawn, also not in a copy of its rig',()=>{
+    assert.deepEqual(heldBy(21).skin,[true,true,12,true,true])
+})
+test('a copy of a character with a destroyed skin renderer does not draw that skin',()=>{
+    assert.deepEqual(heldBy(22).skin,[true,true,12,true,true])
+})
+test('a tinted skin that was moved under another character is not drawn after that character is destroyed',()=>{
+    assert.deepEqual(heldBy(23).skin,[true,true,12])
+})
+test('a copy of an object without its MeshRenderer draws nothing, and both take a new one',()=>{
+    assert.deepEqual(heldBy(19).mesh,[0,24])
+})
+test('a skin that a script built goes with its renderer, also in a copy',()=>{
+    assert.deepEqual(heldBy(20).made,[2,0,0])
+})
+test('a copy of a character has none of the meshes that the game added to it',()=>{
+    assert.deepEqual(heldBy(9).copy,[13756,13744])
+})
+test('one skin object of a character can be copied alone',()=>{
+    assert.deepEqual(heldBy(10).alone,true)
+})
+test('one skin object that left its character can be copied',()=>{
+    assert.deepEqual(heldBy(12).left,true)
+})
+test('a skin that left its character stays usable after the character is destroyed',()=>{
+    assert.equal(typeof heldBy(13).orphan,'number')
+})
+// Life and death (life() in app/clone.blood): 300 random steps of spawns, changes and destroys, a frame after each.
+// The probe takes small blocks, so that the holes of a used heap count as free. With large blocks they read as a leak.
+function lived(seed,rounds,older) {
+    const run=files(game()); run.e.life(seed,rounds,older)
+    const size=run.e.memory.buffer.byteLength
+    let free=0
+    while(run.e.memory.buffer.byteLength===size) { run.e.cells(47n); free+=48 }
+    return size-free
+}
+test('life and death: random steps stop nothing, and a second run of the same steps keeps no memory',()=>{
+    const seed=1
+    // Every step.
+    lived(seed,1,1)
+    // Without the steps that hit older faults which keep memory.
+    const one=lived(seed,1,0), two=lived(seed,2,0)
+    // A second run measured 8 KiB. The rest of a used heap, not a leak of one object: a character is over 50 KiB.
+    assert.ok(two-one<32*1024,`${two-one} bytes more after a second run`)
+})
+const run=runs('game') ? game() : undefined
+const json=run?.values('json'), prefs=run?.values('prefs'), texts=run?.values('text')
 // Unity imports each file again (Vorbis, quality 100), so its samples are close to the file, not equal.
 test('Resources gives the AudioClips of Unity',()=>{
     const want=section('#audio')
@@ -306,6 +477,7 @@ function restart(name,build,check) {
         try { build(app('restart',root),root); await check(root) } finally { rmSync(root,{recursive:true,force:true}) }
     })
 }
+group='web'
 restart('PlayerPrefs survives a restart in the browser',
     (source,root)=>execFileSync(resolve('tools/web/build'),[source],{cwd:root,stdio:'inherit'}),
     root=>browser(join(root,'dist'),async page=>{
@@ -320,6 +492,7 @@ restart('PlayerPrefs survives a restart in the browser',
         await runs(2)
         assert.deepEqual(await read(),{...loaded,saved:2,quit:1},'the page close of run 1 saved its last value')
     },async()=>{}))
+group='game'
 restart('PlayerPrefs survives a restart on Linux',
     (source,root)=>execFileSync('tools/native/build',[source,join(root,'linux')],{stdio:'inherit'}),
     root=>{
@@ -345,6 +518,7 @@ restart('PlayerPrefs survives a restart on Linux',
         const middle=at(0.256,0.5)
         assert.ok(Math.abs(middle[0]-112)<40 && Math.abs(middle[1]-96)<50 && Math.abs(middle[2]-200)<20,'the quad does not show the texture: '+middle)
     })
+group='ktx2'
 // The KTX2 model draws its red picture in the browser and on Linux, not only the shape of its quad.
 test('the KTX2 model shows its texture, and two models their vertex colors, in the browser and on Linux',{timeout:900000},async()=>{
     const root=mkdtempSync(join(tmpdir(),'ua015-compressed-'))

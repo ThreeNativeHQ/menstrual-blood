@@ -59,7 +59,10 @@ fn Animation.record(a:Animation) -> std.web.Ref<AnimLegacy> {
     row
 }
 fn dropPlayer(at:u64) {
-    if std.web.load<u64>(at)!=0 { let _=std.web.load<AnimPlayer>(at+8) }
+    if std.web.load<u64>(at)==0 { return }
+    let d=std.web.load<AnimPlayer>(at+8)
+    // The mixer and its actions are this component's own. The clips stay.
+    if d.mixer is .Some(mixer) { mixer.dispose() }
 }
 fn Animator.record(a:Animator) -> std.web.Ref<AnimPlayer> {
     let at=componentData(Component { id:a.id })
@@ -76,7 +79,44 @@ fn Animator.record(a:Animator) -> std.web.Ref<AnimPlayer> {
     }
     row
 }
+// A skin that left the hierarchy of its rig loses its body with the rig, and keeps no dead handle.
+fn skinsEnded(mut w:World,nodes:Vec<three.Object3D>) {
+    if w.columns.len()<=87 || w.columns[87].stride==0 { return }
+    let stride=w.columns[87].stride
+    for row:u64 in 0..w.columns[87].ids.len() {
+        if w.columns[87].ids[row]==0 { continue }
+        let at=std.web.address<u64>(w.columns[87].words.view_of())+8*row*stride+skinOffset()
+        if std.web.load<u64>(at)==0 { continue }
+        std.web.Ref.from_id<AnimSkin>(at+8).edit { d =>
+            let body=d.body ?? return
+            for node in nodes { if node.id()==body.id() { d.body=.None; d.joints.clear(); d.nodes.clear(); d.above.clear(); return } }
+        }
+    }
+}
+// A skin renderer goes, alone or with its object: its body is not drawn, also not in a copy of the rig, and wears the
+// shared material before the tint serves another renderer. A body that a script built is the node of the object: when
+// the renderer goes alone, it leaves the scene as the node of a MeshRenderer does.
+fn skinHide(mut w:World,owner:u64,base:u64,withOwner:bool) {
+    let at=base+skinOffset()
+    if std.web.load<u64>(at)==0 { return }
+    let b=std.web.load<RenderBinding>(base)
+    let row=poseIndex(w,owner)
+    let held=w.poses[row].own
+    let built=false
+    std.web.Ref.from_id<AnimSkin>(at+8).edit { d =>
+        let body=d.body ?? return
+        body.setVisible(false)
+        built=!d.imported
+        // A node that the game holds keeps what it wears (bindingKeep).
+        if held || b.shared.id==0 { return }
+        let old=body.material()
+        body.setMaterial(skinMaterials(b,b.shared))
+        if old!=body.material() { renderListFree(old) }
+    }
+    if built && !withOwner { meshHide(mut w,owner) }
+}
 fn dropSkin(base:u64) {
+    bindingDrop(base)
     let at=base+skinOffset()
     if std.web.load<u64>(at)!=0 { let _=std.web.load<AnimSkin>(at+8) }
 }

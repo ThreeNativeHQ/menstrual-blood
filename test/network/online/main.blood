@@ -1,0 +1,157 @@
+// A game that plays against real servers, one case after the other, and writes each result to the log.
+// test/network.mjs writes cases.blood with the addresses, and reads the log.
+namespace game
+
+pub fn root() {}
+pub fn RuntimeInitializeOnLoadMethod() { GameObject.new("Online").AddComponent<Online>() }
+
+// job: echo   600 reliable messages and an unreliable one in each frame come back
+//      talk   one message, and then the server ends the connection
+//      slow   12 MiB of 60 KB messages to a server that reads nothing for 2 seconds
+//      leave  one reliable message or four of 50 KB, and Disconnect in the same frame
+//      join   what a match server sends in 3 seconds
+// fps: the frame rate of this case, 0 for the rate of the display. The test sets it for the slow line case (SLOW_FPS).
+pub struct Case { name: str, job: str, url: str, hash: str = "", protocol: str = "test/1", token: str = "me", channels: str = "uru", fps: i32 = 0 }
+
+pub struct Online {
+    component: Component,
+    index: u64 = 0,
+    open: bool = false,
+    driver: NetworkDriver = NetworkDriver {},
+    mate: NetworkDriver = NetworkDriver {},
+    link: NetworkConnection = NetworkConnection {},
+    reliable: NetworkPipeline = NetworkPipeline {},
+    voice: NetworkPipeline = NetworkPipeline {},
+    began: f64 = 0.0,
+    ready: f64 = 0.0,
+    ended: f64 = 0.0,
+    way: str = "",
+    sent: i32 = 0,
+    got: i32 = 0,
+    loose: i32 = 0,
+    looseGot: i32 = 0,
+    looseLast: i32 = -1,
+    wrong: i32 = 0,
+    ends: i32 = 0,
+    reason: i32 = -1,
+    first: str = "",
+    bytes: i32 = 0
+}
+
+fn size(job: str, number: i32) -> i32 { if job == "leave large" { 51196 } else if job == "slow" || number % 100 == 99 { 60000 } else { number * 37 % 3000 } }
+// The slow line case sends 12 MiB of reliable messages: more than the kernel buffers of a PC (tcp_wmem 4 MiB and
+// tcp_rmem 6 MiB), so the line holds more than it can take and old unreliable messages go, at any frame rate.
+// A message is the 60,000 bytes, an int and the 8 bytes of a frame: 210 of them are 12,602,520 bytes.
+const SLOW_MESSAGES: i32 = 210
+fn sign(number: i32, i: i32) -> u8 { ((number * 31 + i * 7) % 251).to_u8() }
+fn way(t: NetworkTransport) -> str { match t { .None => "None", .WebTransport => "WebTransport", .WebSocket => "WebSocket" } }
+
+fn Online.Start(this: Online) { DontDestroyOnLoad(gameObject) }
+fn Online.Update(mut this: Online) {
+    let all = cases()
+    if this.index >= all.len() { return }
+    let one = all[this.index]
+    let now = Time.realtimeSinceStartupAsDouble
+    if !this.open {
+        let settings = NetworkSettings.new()
+        settings.WithApplicationProtocol(one.protocol)
+        if one.hash != "" { settings.WithServerCertificateHash(one.hash) }
+        this.driver = NetworkDriver.Create(settings)
+        this.reliable = this.driver.CreatePipeline(typeof(ReliableSequencedPipelineStage))
+        // A server needs its own list of channels, and the match server has two.
+        if one.channels == "uru" { this.voice = this.driver.CreatePipeline(typeof(NullPipelineStage)) }
+        this.link = this.driver.Connect(one.url, one.token)
+        // A match starts when each seat has a player.
+        if one.job == "join" {
+            this.mate = NetworkDriver.Create(settings)
+            this.mate.CreatePipeline(typeof(ReliableSequencedPipelineStage))
+            if one.channels == "uru" { this.mate.CreatePipeline(typeof(NullPipelineStage)) }
+            this.mate.Connect(one.url, "dev-1")
+        }
+        // A slower game for this case: the amount of data on a slow line must not depend on the frame rate.
+        if one.fps > 0 { QualitySettings.setVSyncCount(0); Application.setTargetFrameRate(one.fps) }
+        this.open = true
+        this.began = now
+        this.ready = 0.0
+        this.ended = 0.0
+        this.way = "None"
+        this.sent = 0; this.got = 0; this.loose = 0; this.looseGot = 0; this.looseLast = -1; this.wrong = 0; this.ends = 0; this.reason = -1; this.bytes = 0
+        this.first = ""
+    }
+    if this.mate.IsCreated { this.mate.ScheduleUpdate().Complete() }
+    this.driver.ScheduleUpdate().Complete()
+    let from = NetworkConnection {}
+    let reader = DataStreamReader {}
+    let pipe = NetworkPipeline.Null
+    let type = this.driver.PopEvent(mut from, mut reader, mut pipe)
+    while type != NetworkEvent.Type.Empty {
+        if type == NetworkEvent.Type.Connect { this.ready = now; this.way = way(this.driver.GetTransport(this.link)) }
+        if type == NetworkEvent.Type.Disconnect { this.ends += 1; this.reason = reader.ReadByte().to_i32(); this.ended = now }
+        if type == NetworkEvent.Type.Data { this.Take(one, mut reader, pipe) }
+        type = this.driver.PopEvent(mut from, mut reader, mut pipe)
+    }
+    if this.ready > 0.0 && this.ends == 0 { this.Send(one, now) }
+    if one.job.starts_with("leave") && this.ready == now { this.driver.Disconnect(this.link) }
+    let done = if one.job == "talk" || this.ends > 0 { this.ends > 0 && now - this.ended > 0.3 }
+        else if one.job.starts_with("leave") { this.ready > 0.0 && now - this.ready > 1.0 }
+        else if one.job == "echo" { this.got == 600 && this.looseGot > 20 }
+        else if one.job == "slow" { this.ready > 0.0 && now - this.ready > 3.5 && this.got == this.sent && this.looseLast == this.loose - 1 }
+        else { this.ready > 0.0 && now - this.ready > 3.0 }
+    if !done && now - this.began < 60.0 { return }
+    let open = if this.ready > 0.0 { Mathf.RoundToInt(((this.ready - this.began) * 1000.0).to_f32()) } else { -1 }
+    let over = if this.ended > 0.0 { Mathf.RoundToInt(((this.ended - this.began) * 1000.0).to_f32()) } else { -1 }
+    Debug.Log("CASE {\"name\":\"${one.name}\",\"way\":\"${this.way}\",\"ready\":$open,\"ended\":$over,\"ends\":${this.ends},\"reason\":${this.reason},\"sent\":${this.sent},\"got\":${this.got},\"loose\":${this.loose},\"looseGot\":${this.looseGot},\"looseLast\":${this.looseLast},\"wrong\":${this.wrong},\"bytes\":${this.bytes},\"first\":\"${this.first}\",\"frame\":${Time.frameCount}}")
+    this.driver.Dispose()
+    if this.mate.IsCreated { this.mate.Dispose() }
+    if one.fps > 0 { Application.setTargetFrameRate(-1); QualitySettings.setVSyncCount(1) }
+    this.open = false
+    this.index += 1
+    if this.index == all.len() { Debug.Log("CASES DONE"); Application.Quit() }
+}
+
+fn Online.Take(mut this: Online, one: Case, mut reader: DataStreamReader, pipe: NetworkPipeline) {
+    this.bytes += reader.Length
+    if one.job == "join" {
+        if pipe == this.reliable { this.got += 1 } else { this.looseGot += 1 }
+        if pipe == this.reliable && this.first == "" {
+            let letters: Vec<u8> = []
+            for i: i32 in 0..Mathf.Min(reader.Length, 60) { let b = reader.ReadByte(); if b >= 32 && b < 127 && b != 34 && b != 92 { letters.push(b) } }
+            this.first = letters.into_str() ?? ""
+        }
+        return
+    }
+    let number = reader.ReadInt()
+    if pipe != this.reliable {
+        // Old or changed messages.
+        if number <= this.looseLast && one.job == "slow" { this.wrong += 1 }
+        this.looseLast = Mathf.Max(number, this.looseLast)
+        this.looseGot += 1
+        return
+    }
+    if number != this.got { this.wrong += 1 }
+    if one.job == "echo" {
+        if reader.Length != 4 + size(one.job, number) { this.wrong += 1 }
+        for i: i32 in 0..size(one.job, number) { if reader.ReadByte() != sign(number, i) { this.wrong += 1; break } }
+    }
+    this.got += 1
+}
+
+fn Online.Send(mut this: Online, one: Case, now: f64) {
+    if one.job == "join" { return }
+    let writer = DataStreamWriter {}
+    let most = if one.job == "echo" { 600 } else if one.job == "talk" || one.job == "leave" { 1 } else if one.job == "leave large" { 4 } else if one.job == "slow" { SLOW_MESSAGES } else { this.sent }
+    for i in 0..20 {
+        if this.sent >= most { break }
+        if this.driver.BeginSend(this.reliable, this.link, mut writer) != 0 { break }
+        writer.WriteInt(this.sent)
+        if one.job != "talk" { for k: i32 in 0..size(one.job, this.sent) { writer.WriteByte(sign(this.sent, k)) } }
+        // A full queue: the same message goes again in the next frame.
+        if this.driver.EndSend(writer) < 0 { break }
+        this.sent += 1
+    }
+    if one.job == "talk" || one.job.starts_with("leave") || (one.job == "slow" && now - this.ready >= 3.0) { return }
+    if this.driver.BeginSend(this.link, mut writer) == 0 {
+        writer.WriteInt(this.loose)
+        if this.driver.EndSend(writer) > 0 { this.loose += 1 }
+    }
+}

@@ -29,8 +29,21 @@ jobs:
         part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - uses: ./.github/actions/install
+        with:
+          # The merge commit of a pull request and its first parent, for the scope.
+          fetch-depth: 2
+      - &scope
+        name: Scope
+        id: scope
+        run: |
+          tools/ci scope >> "$GITHUB_OUTPUT"
+          # With code=true the tests matrix runs node test/naming.mjs; with code=false only this step does.
+          if grep -q '^code=false$' "$GITHUB_OUTPUT"; then node test/naming.mjs; fi
+      - &install
+        if: steps.scope.outputs.code != 'false'
+        uses: ./.github/actions/install
       - name: Tests
+        if: steps.scope.outputs.code != 'false'
         run: tools/ci tests ${{ matrix.part }}/13
 
   picture:
@@ -38,8 +51,13 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - uses: ./.github/actions/install
+        with:
+          # The merge commit of a pull request and its first parent, for the scope.
+          fetch-depth: 2
+      - *scope
+      - *install
       - name: Picture
+        if: steps.scope.outputs.code != 'false'
         run: tools/ci picture
         env:
           SMOKE_PICTURES: smoke-pictures
@@ -59,8 +77,10 @@ jobs:
         with:
           # The merge base with origin/main and the commit before a push are not in a shallow clone.
           fetch-depth: 0
-      - uses: ./.github/actions/install
+      - *scope
+      - *install
       - name: Speed
+        if: steps.scope.outputs.code != 'false'
         run: tools/ci speed
         env:
           # On a push to main the old commit is the commit before the push; else tools/speed-compare takes the merge base.

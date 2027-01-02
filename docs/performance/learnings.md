@@ -2373,3 +2373,158 @@ before. The scheduler of Box3D and the browser pool (`jobs.c`) already run a tas
 **A stale program in the rounds.** `dist-speed/blood/server/app.so` of the official rounds on this day was from 07:35. The
 build script called `tools/native/build` for the server, which writes no `app.so`. All rounds without a window of this day
 before 16:46 are void.
+
+## Mesh levels: the most a quarter of the triangles can give (gain042, 2026-12-31)
+
+PRD-042 phase 1, before any engine change: if far models had a quarter of their triangles, how much GPU time would a
+frame save? Nothing in `src/` changed. Six new cases in `bench/cases/main.blood` (10 `DENSE`, 11 `DENSE_FAR`, 12
+`DENSE_QUARTER`, 13 `STRESS_QUARTER`, 14 `COPIES`, 15 `COPIES_LEVELS`) are driven by `bench/cases/levels.mjs`. Scene A
+uses four procedural models from `bench/cases/models.mjs` (one submesh, smooth normals, no textures, 91 to 357 KiB:
+`tree0` 19,949 triangles, `tree1` 7,840, `rock0` 7,024, `rock1` 5,120); their quarter versions come from
+`bench/cases/simplify.mjs` (`meshoptimizer` npm in a temp folder outside the repo, `simplifyWithAttributes` with
+normals: 4,986, 1,960, 1,756 and 1,280 triangles, error 0.0004 to 0.0045). `bench/cases/models/mannequin-q.glb` is the
+stress mannequin with a quarter of its triangles (5,732 → 1,433 and 8,012 → 2,003), joints, weights and clips kept.
+The committed assets are 8 model files in `bench/cases/models` (897 KiB) and `mannequin-q.glb` (507 KiB) there, 1.37 MiB
+together; `bench/cases/levels.mjs` copies the 8 models into the `assets/Resources/models` folder of its app and the two
+mannequins beside it, so `bench/cases/assets/Resources` stays empty and the tests that copy `bench/cases` as an app
+(`test/workers.mjs`, the gate) start without waiting for files.
+
+Scene A: 2,000 instances (`Resources.Load<GameObject>` then `Object.Instantiate`), half trees and half rocks, z from
+-20 to 210 at random x across the view, camera at (0, 14, -40) looking at (0, 3, 30) (60°, 16:9), soft directional
+light, 4 cascades, shadow distance 160, shadow texture 4096, MSAA 4. `DENSE_FAR` swaps a model to its quarter file
+where the model is behind the distance at which it is an eighth of the screen height (`4 * height < depth * tan 30°`):
+213 stay full, 1,787 are quarter. `DENSE_QUARTER` is all quarter. `COPIES` is 500 copies of `tree0` on its shared
+mesh, `COPIES_LEVELS` the same 500 with `Mesh.SetLods` (two levels, both the full index range).
+
+RTX 2080 (Vulkan), 1280×720, `STRESS_MODE=measure STRESS_SETTLE=3 STRESS_PROFILE=5 STRESS_UNCAPPED=1` through
+`desk.sh`, three alternating pairs (the first arm runs first in rounds 1 and 3). p50 in ms, spread is the largest minus
+the smallest run in % of the median. Load is load5 before → after each run.
+
+Scene A, `dense-full` against `dense-far`:
+
+| Arm | Load | Frame p50 | Main p50 | GPU p50 | GPU p95 |
+|---|---|---:|---:|---:|---:|
+| Full, run 1 | 15.89 → 15.93 | 2.8296 | 0.5287 | 2.8045 | 2.8324 |
+| Full, run 2 | 14.95 → 13.51 | 2.8733 | 0.4661 | 2.8485 | 2.8793 |
+| Full, run 3 | 13.51 → 11.82 | 2.8832 | 0.5560 | 2.8560 | 2.8805 |
+| Far, run 1 | 15.93 → 15.56 | 1.6620 | 0.5334 | 1.6350 | 1.6509 |
+| Far, run 2 | 15.56 → 14.95 | 1.6715 | 0.4912 | 1.6450 | 1.6657 |
+| Far, run 3 | 11.82 → 14.16 | 1.6870 | 0.7084 | 1.6622 | 1.6835 |
+| Full median (spread) | | 2.8733 (1.9%) | 0.5287 (17.0%) | 2.8485 (1.8%) | |
+| Far median (spread) | | 1.6715 (1.5%) | 0.5334 (40.7%) | 1.6450 (1.7%) | |
+| Change | | −41.8% | +0.9% | **−42.3%** | |
+
+Scene A, `dense-full` against `dense-quarter` (the limit):
+
+| Arm | Load | Frame p50 | Main p50 | GPU p50 | GPU p95 |
+|---|---|---:|---:|---:|---:|
+| Full, run 1 | 10.81 → 11.02 | 2.8721 | 0.5126 | 2.8494 | 2.8774 |
+| Full, run 2 | 11.17 → 10.12 | 2.9101 | 0.4828 | 2.8813 | 2.9094 |
+| Full, run 3 | 10.12 → 9.33 | 2.9221 | 0.4524 | 2.8980 | 3.1673 |
+| Quarter, run 1 | 11.02 → 11.80 | 1.2199 | 0.4820 | 1.1929 | 1.3063 |
+| Quarter, run 2 | 11.80 → 11.17 | 1.2236 | 0.4552 | 1.1962 | 1.2083 |
+| Quarter, run 3 | 9.33 → 9.15 | 1.2355 | 0.4544 | 1.2083 | 1.2206 |
+| Full median (spread) | | 2.9101 (1.7%) | 0.4828 (12.5%) | 2.8813 (1.7%) | |
+| Quarter median (spread) | | 1.2236 (1.3%) | 0.4552 (6.1%) | 1.1962 (1.3%) | |
+| Change | | −58.0% | −5.7% | **−58.5%** | |
+
+Draws and triangles of a frame, read from `renderer.info` (`bench_value` in Chromium on the Debian laptop, Intel graphics):
+
+| Variant | Draws | Triangles | Near / far | Geometries | Batches ThreeBlood drew |
+|---|---:|---:|---|---:|---:|
+| `dense-full` | 2,001 | 19,966,512 | 2,000 / 0 | 6 | 5 |
+| `dense-far` | 2,001 | 7,605,902 | 213 / 1,787 | 8 | 7 |
+| `dense-quarter` | 2,001 | 4,991,012 | 0 / 2,000 | 6 | 5 |
+
+Scene B, the stress scene, `stress-full` (case 6) against `stress-quarter` (case 13, the same scene with
+`mannequin-q.glb`):
+
+| Arm | Load | Frame p50 | Main p50 | GPU p50 | GPU p95 |
+|---|---|---:|---:|---:|---:|
+| Full, run 1 | 13.01 → 14.29 | 1.4235 | 1.3556 | 0.7244 | 1.2181 |
+| Full, run 2 | 11.38 → 10.87 | 0.9201 | 0.9065 | 0.7115 | 0.7362 |
+| Full, run 3 | 10.87 → 9.89 | 0.9149 | 0.9055 | 0.7005 | 0.7289 |
+| Quarter, run 1 | 14.29 → 12.63 | 0.9717 | 0.9800 | 0.5495 | 0.5705 |
+| Quarter, run 2 | 12.63 → 11.38 | 0.8987 | 0.8911 | 0.5489 | 0.5726 |
+| Quarter, run 3 | 9.89 → 9.06 | 0.9015 | 0.8924 | 0.5374 | 0.5612 |
+| Full median (spread) | | 0.9201 (55.3%) | 0.9065 (49.7%) | 0.7115 (3.4%) | |
+| Quarter median (spread) | | 0.9015 (8.1%) | 0.8924 (10.0%) | 0.5489 (2.2%) | |
+| Change | | −2.0% | −1.6% | **−22.9%** | |
+
+Draws 617 for both; triangles 2,289,795 against 955,569 (−58.3%). The first full run (frame p50 1.4235, main 1.3556)
+is the odd one and its spread shows in the frame and main columns; the GPU p50s stay 3.4% apart. The stress frame is
+main-thread bound (main 0.906 ms against GPU 0.712 ms), so a GPU saving of 0.16 ms barely moves the frame: quarter
+characters do not make the stress case faster unless the main thread follows (PRD-042 phase 3, AC-6). After the
+`test/workers.mjs` fix (`benchStats` is installed for the new kinds only, so `stress-full` is built again without the
+hook), a second pair at load 25 to 28 gave GPU p50 0.7245 against 0.5570 ms (−23.1%), spread 29.4% and 29.5% — as
+large as the effect, so that run is not decided on its own; its medians match the quiet pair, which stands.
+
+Step 6, the copies: 500 copies of `tree0` (19,949 triangles each), shared mesh against `Mesh.SetLods`:
+
+| Arm | Load | Frame p50 | Main p50 | GPU p50 | Geometries | Batches ThreeBlood drew |
+|---|---|---:|---:|---:|---:|---:|
+| Copies, run 1 | 6.53 → 5.76 | 1.6091 | 0.0953 | 1.5799 | 2 | 1 |
+| Copies, run 2 | 4.92 → 4.32 | 1.6097 | 0.0970 | 1.5815 | 2 | 1 |
+| Copies, run 3 | 4.32 → 4.45 | 1.6140 | 0.1105 | 1.5871 | 2 | 1 |
+| Levels, run 1 | 5.76 → 5.45 | 16.5170 | 16.5047 | 5.3952 | 501 | 500 |
+| Levels, run 2 | 5.45 → 4.92 | 16.5699 | 16.5190 | 4.8701 | 501 | 500 |
+| Levels, run 3 | 4.45 → 4.69 | 19.7535 | 19.6585 | 7.0184 | 501 | 500 |
+| Copies median (spread) | | 1.6097 (0.3%) | 0.0970 (15.6%) | 1.5815 (0.5%) | | |
+| Levels median (spread) | | 16.5699 (19.5%) | 16.5190 (19.1%) | 5.3952 (39.8%) | | |
+
+Triangles 9,974,500 in both (500 × 19,949), `renderer.info` draw calls 500 in both, and the browser counted 1
+instanced draw for the shared mesh against 500 for the levels. The PRD's fact from reading is confirmed: a
+`MeshFilter` whose mesh has levels gets its own copied `BufferGeometry` (`src/render/lod.blood:212`), 501 geometries
+against 2, so the copies no longer join (500 draws against 1 instanced draw) and the main thread takes 16.5 ms against
+0.097 ms — 170 times more. The GPU medians (5.40 against 1.58) point the same way but their spread is 39.8%: not
+decided there; the main thread and the geometry count are. Levels stored once per mesh (phase 2, item 3) are therefore
+needed before `SetLods` can be used on many copies.
+
+Pictures at 10 s (`STRESS_MODE=capture STRESS_FREEZE=10 STRESS_FRAMES=12`) of every scene were looked at: the field of
+trees and rocks with shadows (`evidence/gain042-dense-full.png`, `-dense-far.png`, `-dense-quarter.png`), the copies
+(`-copies.png`, `-copies-levels.png`) and the stress scene (`-stress-full.png`, `-stress-quarter.png`).
+
+**Result: scene A with quarter models behind the eighth-height distance saves 42.3% of its GPU time (−41.8% frame)
+with the main thread unchanged, and the limit of all-quarter models is 58.5% of GPU time for 75% fewer triangles. The
+25% of AC-5 is passed with room.** Scene B's quarter characters save 22.9% of GPU time, but its frame is main-thread
+bound and stays where it was. AC-5's proof on the engine build waits for phase 2; the numbers above are the ceiling.
+Commands: `node bench/cases/levels.mjs speed dense-full dense-far 3 5` (and `dense-full dense-quarter`, `stress-full
+stress-quarter`, `copies copies-levels`) for the numbers, `speed-draws <variant> 2` for draws and triangles,
+`picture <variant> <png>` for a picture; the desktop load of each run is in the tables.
+
+## Mesh levels: static models (levels042, 2026-12-31)
+
+PRD-042 phase 2. A loaded static model gets levels with `meshopt_simplifyWithAttributes`, and each camera draws the
+largest level whose error is below half a pixel. All objects of a mesh share one compact geometry for each level.
+
+- A geometry for each `MeshFilter` was the fault of `SetLods`: 500 copies made 501 draws and 100.6 MB of vertex
+  copies. One geometry for each mesh and level gives 3 draws with Unity instancing, and the model holds 321,480 bytes,
+  1.6× one copy. Level 0 is the vertex buffer of the mesh, drawn with its range. Without instancing the
+  same copies need 23 draws: the draws sort by depth and the levels select by distance, so a level starts more than once.
+- The pass over 2,000 objects cost as much main time as the levels saved. `perf` on a build with symbols showed
+  `GameObject.GetComponent` at 6.7% of all samples. Main p50 was 0.903 ms against 0.793 ms of the old build. With the
+  `Renderer` and the drawn level kept for each object, and a node changed only when they change, it was 0.643 ms
+  against 0.734 ms (one run each, RTX 2080, desktop load above 18: a profile, not the measurement of AC-5).
+- In the quiet slot of 2027-01-01 the selection alone costs 0.095 ms of main thread time for 2,000 instances
+  (a build that stops the pass: 0.465 → 0.370 ms; old 0.437 ms). The 16 more draws do not cost that much, and no
+  buffer is written. Selection math without square roots or a 4×4 copy gave nothing: the reads for each instance
+  are the cost.
+- So a list of more than 256 objects is looked at in quarters, and all of it after a change or a cut of the camera:
+  main p50 0.473 → 0.411 ms, old 0.440 ms (five turns, load 4 to 22). One plan for each mesh in place of one copy for
+  each instance gave 0.004 ms, so it is not in the code.
+- Old and new do not pace alike without a frame limit: the old frame waits 3.1 ms for the card and the new one 0.36 ms.
+  The main thread of the new build then runs without a pause. Measure it with `STRESS_UNCAPPED=0` too.
+- A stripped player has no names for `perf`. Build with `blood build --symbols` through a `BLOOD` wrapper. The mesh
+  cases also need a `BLOOD_CC` wrapper that sets debug columns above 65,535 to 0.
+- Count the users of level geometries in the scene only: the prefab of `Resources` holds the mesh too, and kept the
+  buffers of each level after the last instance.
+- A level lives on a node and can go at any script change. Copy the full mesh, not what the node draws: `Instantiate`
+  and static batching copied a level that the next pass disposed. The draw range of a `SetLods` level lives on the
+  shared mesh, so one drawn copy hides a missing range for all of them: test with one copy for each mesh.
+- A range into a list is only as good as each writer of that list. `syncIndex` wrote level 0 alone, so each later
+  write of a mesh (a copy, `MarkModified`, a buffer write, `lodCount`) emptied the other levels. A review named one
+  caller. Repair the writer, and test more than one caller.
+- A slot that is given away must dispose what it holds. Levels for each camera move an instanced copy between two
+  groups in each frame, which an old overwrite in the grouping turned into a leak. A crowd with two copies in a level
+  hides it: test with one, and count the live GPU buffers, uniform buffers too.
+- `app.wasm` of the sample game grows by 0.8% with the simplifier and the level code.

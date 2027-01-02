@@ -149,7 +149,15 @@ pub fn Animator.Update(a:Animator,deltaTime:f32) {
     a.record().edit { d =>
         let dt=deltaTime*d.speed
         let switched=animApplyPending(mut d)
-        if d.mixer is .Some(m) { importedTick(mut d,m,dt,switched!=0); for r in d.exposed { syncBones(r,false) }; return }
+        if d.mixer is .Some(m) {
+            importedTick(mut d,m,dt,switched!=0)
+            // A skin renderer can be destroyed while its character lives.
+            let kept:u64=0
+            for i:u64 in 0..d.exposed.len() { if alive(d.exposed[i].id) { d.exposed[kept]=d.exposed[i]; kept+=1 } }
+            d.exposed.truncate(kept)
+            for r in d.exposed { syncBones(r,false) }
+            return
+        }
         if d.runtimeAnimatorController.id==0 { return }
         for i:u64 in 0..d.bindings.len() { d.bindings[i].pose=d.bindings[i].rest }
         d.runtimeAnimatorController.graph().edit { g =>

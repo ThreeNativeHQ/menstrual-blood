@@ -105,9 +105,9 @@ fn frameTimingSample(seq: u64, start: u64, submit: u64, present: u64, complete: 
         firstSubmitTimestamp:sub
         frameStartTimestamp:start
         gpuFrameTime:0.0
-        heightScale:1.0f32
+        heightScale:ScalableBufferManager.heightScaleFactor()
         syncInterval:QualitySettings.vSyncCount().to_u32()
-        widthScale:1.0f32
+        widthScale:ScalableBufferManager.widthScaleFactor()
     }
     FrameSample { timing:timing, shown:start, frameTime:timing.cpuFrameTime, seq:seq, ready:true }
 }

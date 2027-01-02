@@ -2,7 +2,7 @@
 // this file to the entry package.
 namespace web
 
-@export("bench_build") pub fn bench_build(kind: u32) { GAME.benchBuild(kind) }
+@export("bench_build") pub fn bench_build(kind: u32) -> i32 { GAME.benchBuild(kind) }
 @export("bench_step") pub fn bench_step() { GAME.benchStep() }
 @export("bench_model") pub fn bench_model(file: [u8]) { GAME.benchModel(file) }
 @export("bench_value") pub fn bench_value(index: u32) -> f64 { GAME.benchValue(index) }

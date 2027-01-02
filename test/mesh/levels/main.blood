@@ -1,0 +1,276 @@
+// Levels of a script (SetLods) in a crowd, for test/mesh.mjs levels (PRD-042). Each step starts at a fixed frame,
+// so the test reads the draws and the memory of the frames in between.
+namespace levels
+pub fn root() {}
+pub struct Driver { component: Component }
+pub struct Crowd {
+    mesh: Mesh
+    plain: GameObject
+    copies: Vec<GameObject> = []
+    late: Vec<GameObject> = []
+    quad: Option<Mesh> = .None
+    alone: Option<Mesh> = .None
+    points: Vec<Vector3> = []
+    ranges: Vec<MeshLodRange> = []
+    triangles: Vec<i32> = []
+    material: Material
+    frame: i32 = 0
+}
+fn crowd() -> std.web.Ref<Crowd> { std.web.Ref.from_id<Crowd>(std.web.load<u64>(UnityEngine.stateRoot(29))) }
+
+const RINGS: i32 = 64
+const SEGMENTS: i32 = 128
+
+// A unit sphere and its index lists: every vertex, every second and every fourth one.
+fn sphere(mut points: Vec<Vector3>, mut triangles: Vec<i32>, mut ranges: Vec<MeshLodRange>) {
+    for r in 0..RINGS + 1 {
+        let a = Mathf.PI * r.to_f32() / RINGS.to_f32()
+        for s in 0..SEGMENTS + 1 {
+            let b = 2.0f32 * Mathf.PI * s.to_f32() / SEGMENTS.to_f32()
+            points.push(Vector3.new(Mathf.Sin(a) * Mathf.Cos(b), Mathf.Cos(a), Mathf.Sin(a) * Mathf.Sin(b)))
+        }
+    }
+    for level in 0..3i32 {
+        let step = 1i32 << level
+        let start = triangles.len().to_u32()
+        for r in 0..RINGS / step {
+            for s in 0..SEGMENTS / step {
+                let at = r * step * (SEGMENTS + 1) + s * step
+                let below = at + step * (SEGMENTS + 1)
+                triangles.push(at); triangles.push(at + step); triangles.push(below)
+                triangles.push(at + step); triangles.push(below + step); triangles.push(below)
+            }
+        }
+        ranges.push(MeshLodRange.new(start, triangles.len().to_u32() - start))
+    }
+}
+
+fn model(name: str, mesh: Mesh, material: Material, position: Vector3) -> GameObject {
+    let item = GameObject.new(name)
+    item.AddComponent<MeshFilter>().sharedMesh = mesh
+    item.AddComponent<MeshRenderer>().sharedMaterial = material
+    item.transform.position = position
+    item
+}
+
+pub fn RuntimeInitializeOnLoadMethod() {
+    let camera = GameObject.new("Camera").AddComponent<Camera>()
+    camera.fieldOfView = 60
+    camera.farClipPlane = 1000
+    let points: Vec<Vector3> = []
+    let triangles: Vec<i32> = []
+    let ranges: Vec<MeshLodRange> = []
+    sphere(mut points, mut triangles, mut ranges)
+    let mesh = Mesh.new()
+    mesh.vertices = points.view_of()
+    mesh.triangles = triangles.view_of()
+    mesh.RecalculateNormals()
+    mesh.lodCount = 3
+    mesh.lodSelectionCurve = Mesh.LodSelectionCurve.new(1.0f32, 8.0f32)
+    mesh.SetLods(ranges.view_of(), 0)
+    let at = std.web.cells<u64>(1)
+    std.web.store<u64>(at, std.web.Ref.new(Crowd { mesh, plain: GameObject {}, points, ranges, triangles, material: Material.new(Shader.Find("Unlit/Color")) }).id())
+    UnityEngine.setStateRoot(29, at)
+    let _ = GameObject.new("Driver").AddComponent<Driver>()
+}
+
+// One copy of the mesh of the crowd, at full detail, at the same distance as the middle of the crowd.
+fn one(mut c: Crowd) {
+    c.plain = model("plain", c.mesh, Material.new(Shader.Find("Unlit/Color")), Vector3.new(0, 0, 20))
+    c.plain.GetComponent<MeshRenderer>().forceMeshLod = 0
+}
+
+// 500 copies from 5 to 80 m, all in the view. With Unity instancing, each level is one draw.
+fn many(mut c: Crowd) {
+    c.plain.SetActive(false)
+    c.material.enableInstancing = true
+    for i in 0..500i32 {
+        let z = 5.0f32 + 75.0f32 * (i % 100).to_f32() / 100.0f32
+        let x = ((i * 37 % 101).to_f32() / 100.0f32 - 0.5f32) * z
+        let y = ((i * 53 % 97).to_f32() / 96.0f32 - 0.5f32) * z * 0.6f32
+        c.copies.push(model("copy", c.mesh, c.material, Vector3.new(x, y, z)))
+    }
+}
+
+fn force(mut c: Crowd, level: i16) {
+    for item in c.copies { item.GetComponent<MeshRenderer>().forceMeshLod = level }
+}
+
+// 300 copies at 300 distances from 5 to 80 m: more than the level pass looks at in one frame.
+fn row(mut c: Crowd) {
+    Object.Destroy(GameObject.Find("shared"))
+    c.mesh.SetLods(c.ranges.view_of(), 0)
+    c.material.enableInstancing = true
+    for i in 0..300i32 {
+        let z = 5.0f32 + 75.0f32 * i.to_f32() / 300.0f32
+        let x = ((i * 37 % 101).to_f32() / 100.0f32 - 0.5f32) * z
+        let y = ((i * 53 % 97).to_f32() / 96.0f32 - 0.5f32) * z * 0.6f32
+        c.copies.push(model("copy", c.mesh, c.material, Vector3.new(x, y, z)))
+    }
+}
+
+fn move_camera(z: f32) { GameObject.Find("Camera").transform.position = Vector3.new(0, 0, z) }
+
+// A new sphere with three levels.
+fn ball(mut c: Crowd) -> Mesh {
+    let mesh = Mesh.new()
+    mesh.vertices = c.points.view_of()
+    mesh.triangles = c.triangles.view_of()
+    mesh.RecalculateNormals()
+    mesh.lodCount = 3
+    mesh.lodSelectionCurve = Mesh.LodSelectionCurve.new(1.0f32, 8.0f32)
+    mesh.SetLods(c.ranges.view_of(), 0)
+    mesh
+}
+
+// One new sphere alone in the view, forced to level 1.
+fn forced(mut c: Crowd) -> MeshFilter {
+    for item in c.late { Object.Destroy(item) }
+    c.late.truncate(0)
+    let item = model("forced", ball(mut c), c.material, Vector3.new(0, 0, 0))
+    item.GetComponent<MeshRenderer>().forceMeshLod = 1
+    c.late.push(item)
+    item.GetComponent<MeshFilter>()
+}
+
+// Four new meshes with levels, one copy of each that is not active, beside the 300: more than a pass looks at in
+// a frame. Four meshes, because one copy that has its turn sets the draw range for all copies of its mesh.
+fn hidden(mut c: Crowd) {
+    for item in c.copies { item.SetActive(false) }
+    for i in 0..4i32 {
+        // Close to the camera, which is at z -12 now: level 0.
+        let item = model("late", ball(mut c), c.material, Vector3.new(i.to_f32() * 0.1f32, 0, -10))
+        item.SetActive(false)
+        c.late.push(item)
+    }
+}
+
+// A square of two triangles whose level 0 is the first one.
+fn quad(mut c: Crowd) {
+    for item in c.late { Object.Destroy(item) }
+    let mesh = Mesh.new()
+    let points: Vec<Vector3> = [Vector3.new(-1, -1, 0), Vector3.new(-1, 1, 0), Vector3.new(1, 1, 0), Vector3.new(1, -1, 0)]
+    let triangles: Vec<i32> = [0, 1, 2, 0, 2, 3]
+    mesh.vertices = points.view_of()
+    mesh.triangles = triangles.view_of()
+    mesh.lodCount = 2
+    let ranges: Vec<MeshLodRange> = [MeshLodRange.new(0u32, 3u32), MeshLodRange.new(0u32, 3u32)]
+    mesh.SetLods(ranges.view_of(), 0)
+    let _ = model("quad", mesh, c.material, Vector3.new(0, 0, 0))
+    c.quad = .Some(mesh)
+}
+
+// Level 0 takes both triangles, and then the other level goes, all before one render.
+fn grow(mut c: Crowd) {
+    let mesh = c.quad ?? return
+    let ranges: Vec<MeshLodRange> = [MeshLodRange.new(0u32, 6u32)]
+    mesh.SetLods(ranges.view_of(), 0)
+    mesh.lodCount = 1
+}
+
+// A script change, here of one Renderer, makes the next level pass look at all copies.
+fn all_now(mut c: Crowd) { c.copies[0].GetComponent<MeshRenderer>().forceMeshLod = -1 }
+
+// A script moves all vertices out of the view: a level that keeps the old vertices would still draw.
+fn shift(mut c: Crowd, x: f32) {
+    let points: Vec<Vector3> = []
+    for p in c.points { points.push(Vector3.new(p.x + x, p.y, p.z)) }
+    c.mesh.vertices = points.view_of()
+    // Unity keeps the bounds at a change of the vertices.
+    c.mesh.RecalculateBounds()
+    c.mesh.SetLods(c.ranges.view_of(), 0)
+    // An instanced batch is not culled, so the moved crowd draws alone.
+    c.material.enableInstancing = x == 0.0f32
+}
+
+// Two cameras that want different levels of one object.
+fn two(mut c: Crowd) {
+    let far = GameObject.new("Far").AddComponent<Camera>()
+    far.fieldOfView = 60
+    far.farClipPlane = 1000
+    far.depth = 1
+    far.clearFlags = CameraClearFlags.Depth
+    far.transform.position = Vector3.new(0, 0, -190)
+    let _ = model("shared", c.mesh, c.material, Vector3.new(0, 0, 10))
+}
+
+fn Driver.Update(mut this: Driver) {
+    crowd().edit { c =>
+        c.frame += 1
+        if c.frame == 4 { one(mut c) }
+        if c.frame == 9 { many(mut c) }
+        if c.frame == 15 { force(mut c, 0i16) }
+        if c.frame == 20 { force(mut c, 2i16) }
+        if c.frame == 25 { force(mut c, -1i16); shift(mut c, 10000.0f32) }
+        if c.frame == 30 { shift(mut c, 0.0f32) }
+        if c.frame == 35 {
+            // Half of the sphere. In Unity, setting the triangles leaves the levels behind the first one empty,
+            // so the three ranges are set to the new list.
+            let half: Vec<i32> = []
+            for i: u64 in 0..(RINGS * SEGMENTS * 3).to_u64() { half.push(c.triangles[i]) }
+            c.mesh.triangles = half.view_of()
+            let all = MeshLodRange.new(0u32, half.len().to_u32())
+            let ranges: Vec<MeshLodRange> = [all, all, all]
+            c.mesh.SetLods(ranges.view_of(), 0)
+        }
+        if c.frame == 40 {
+            c.mesh.triangles = c.triangles.view_of()
+            c.mesh.SetLods(c.ranges.view_of(), 0)
+            c.material.enableInstancing = false
+        }
+        if c.frame == 45 {
+            for item in c.copies { Object.Destroy(item) }
+            Object.Destroy(c.plain)
+            c.copies.truncate(0)
+        }
+        if c.frame == 50 { two(mut c) }
+        if c.frame == 56 {
+            // A level 0 of half the sphere, on the screen.
+            GameObject.Find("Far").SetActive(false)
+            let half = MeshLodRange.new(0u32, (RINGS * SEGMENTS * 3).to_u32())
+            let ranges: Vec<MeshLodRange> = [half, half, half]
+            c.mesh.SetLods(ranges.view_of(), 0)
+            GameObject.Find("shared").GetComponent<MeshRenderer>().forceMeshLod = 0
+        }
+        if c.frame == 61 {
+            // Only the ranges and the forced level change: each level is now the whole index list.
+            let all = MeshLodRange.new(0u32, c.triangles.len().to_u32())
+            let ranges: Vec<MeshLodRange> = [all, all, all]
+            c.mesh.SetLods(ranges.view_of(), 0)
+            GameObject.Find("shared").GetComponent<MeshRenderer>().forceMeshLod = 1
+        }
+        if c.frame == 66 { row(mut c) }
+        // Two small steps of the camera, then a cut, then a forced level.
+        if c.frame == 72 { move_camera(-0.9f32) }
+        if c.frame == 84 { move_camera(-1.8f32) }
+        if c.frame == 96 { move_camera(-12.0f32) }
+        if c.frame == 80 || c.frame == 92 || c.frame == 100 { all_now(mut c) }
+        if c.frame == 104 { force(mut c, 0i16) }
+        if c.frame == 108 { hidden(mut c) }
+        if c.frame == 112 { for item in c.late { item.SetActive(true) } }
+        if c.frame == 120 { quad(mut c) }
+        if c.frame == 126 { grow(mut c) }
+        // Each change writes the index list of the mesh again, which must keep each level.
+        if c.frame == 132 {
+            Object.Destroy(GameObject.Find("quad"))
+            forced(mut c).sharedMesh.lodCount = 2
+        }
+        if c.frame == 138 { let _ = forced(mut c).mesh }
+        if c.frame == 144 { forced(mut c).sharedMesh.MarkModified() }
+        // A mesh that no level pass sees.
+        if c.frame == 150 {
+            for item in c.late { Object.Destroy(item) }
+            let mesh = ball(mut c)
+            mesh.MarkModified()
+            c.alone = .Some(mesh)
+        }
+        // One instanced copy and two cameras, 60 frames without a change.
+        if c.frame == 156 {
+            c.alone = .None
+            move_camera(0.0f32)
+            two(mut c)
+        }
+        if c.frame > 220 { c.mesh.MarkModified() }
+        if c.alone is .Some(mesh) { Graphics.DrawMesh(mesh, Matrix4x4.identity(), c.material, 0) }
+    }
+}

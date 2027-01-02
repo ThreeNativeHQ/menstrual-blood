@@ -7,11 +7,11 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 three=$(cd "$root/.tools/threeblood" && pwd -P)
 source=$three/.tools/blood-037eb2aa20363c98c916fedfe5dfd4d4d20b1e56
 blood=${BLOOD:-"$three/.tools/blood"}
-key=$(cat "$root"/tools/lower/*.blood "$root/src/ui/tailwind.blood" | $(command -v sha256sum || echo shasum -a 256) | cut -c1-12)
+key=$(cat "$root"/tools/lower/*.blood "$root/src/ui/tailwind.blood" "$root/tools/lower/build" | $(command -v sha256sum || echo shasum -a 256) | cut -c1-12)
 mkdir -p "$root/.blood"
 lower=$root/.blood/lower-$key
 if [ ! -x "$lower" ]; then
-    # Concurrent builds share this checkout, so the name holds the source hash and the last step is a rename.
+    # Concurrent builds share this checkout, so the name holds the hash of the sources and of this recipe, and the last step is a rename.
     temp=$(mktemp -d)
     trap 'rm -rf "$temp"' EXIT
     mkdir "$temp/lower"

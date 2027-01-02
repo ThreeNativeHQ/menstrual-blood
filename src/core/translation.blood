@@ -189,6 +189,7 @@ fn markBranch(base:u64,from:u64) {
 fn attachMesh(mut w:World,id:u64,mesh:three.Object3D) {
     let r=poseIndex(w,id)
     w.poses[r].mesh=.Some(mesh)
+    w.poses[r].gone=false
     mesh.layers().setMask(1u32<<w.slots[idx(id)].layer.to_u32())
     attachNode(mut w,id,mesh)
 }

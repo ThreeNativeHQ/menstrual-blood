@@ -1,0 +1,7 @@
+Package {
+    name: "kept"
+    src: "."
+    entry: "kept.root"
+    deps: [Dep { name: "UnityEngine", caps: [] }]
+    caps: []
+}

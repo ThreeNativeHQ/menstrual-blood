@@ -78,7 +78,12 @@ fn joinGroup(mut w:World,tid:u64,key:InstanceKey,mesh:three.Object3D) {
     if g==w.groups.len() {
         let group=InstanceGroup { key,batch:batchOfGroup(key,mesh.geometry(),16),capacity:16 }
         g=free
-        if g==w.groups.len() { w.groups.push(move group) } else { w.groups[g]=move group }
+        if g==w.groups.len() { w.groups.push(move group) }
+        else {
+            // The batch of the group that gives its place away.
+            w.groups[g].batch.dispose()
+            w.groups[g]=move group
+        }
     }
     let count=w.groups[g].members.len()
     if count==w.groups[g].capacity {

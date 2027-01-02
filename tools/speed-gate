@@ -48,7 +48,7 @@ GOLDEN = os.path.join(ROOT, ".tools/threeblood/test/stress/golden")
 BUILT = {"trees": 4000, "rocks": 6000, "houses": 120, "props": 600, "crowd": 120, "randomState": 1380539740}
 ENGINES = ("unity", "godot", "blood")
 # The numbers of HOST_CASE in bench/cases/main.blood.
-NUMBERS = {name: i for i, name in enumerate(("empty", "transforms1", "transforms8", "updates", "boxes", "cubes", "stress", "characters", "particles", "agents", "game", "ui"))}
+NUMBERS = {name: i for i, name in enumerate(("empty", "transforms1", "transforms8", "updates", "boxes", "cubes", "stress", "characters", "particles", "agents", "game"))} | {"ui": 16}
 # The same work: counts, sizes and end state. The order of the keys is the order of Bench.Value in main.blood.
 EXPECT = {
     "empty": {}, "transforms1": {"transforms": 10000, "depth": 1, "sum": 1}, "transforms8": {"transforms": 10000, "depth": 8, "sum": 1},

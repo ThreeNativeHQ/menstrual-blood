@@ -40,6 +40,27 @@ fn LODGroup.rows(g:LODGroup) -> std.web.Ref<RenderLODs> {
     if std.web.load<u64>(p)==0 { std.web.store<u64>(p,std.web.Ref.new(RenderLODs {}).id()) }
     std.web.Ref.from_id<RenderLODs>(std.web.load<u64>(p))
 }
+// The level table goes with its LODGroup.
+fn lodDrop(row:u64) {
+    let id=std.web.load<u64>(row)
+    if id!=0 { std.web.Ref.from_id<RenderLODs>(id).free() }
+}
+fn lodClone(from:u64,to:u64) { std.web.store<u64>(to,std.web.load<u64>(from)) }
+// A copy has levels of its own, and they name the renderers of the copy.
+fn lodCloned(id:u64,pairs:[Pair]) {
+    let p=componentData(Component { id })
+    let old=std.web.load<u64>(p)
+    if old==0 { return }
+    let next=RenderLODs {}
+    std.web.Ref.from_id<RenderLODs>(old).edit { s =>
+        next=RenderLODs { levels:renderLevels(s.levels.view_of()),enabled:s.enabled,size:s.size,localReferencePoint:s.localReferencePoint,
+            fadeMode:s.fadeMode,animateCrossFading:s.animateCrossFading,lastLODBillboard:s.lastLODBillboard,globalIlluminationLOD:s.globalIlluminationLOD,forced:s.forced }
+    }
+    for i:u64 in 0..next.levels.len() {
+        for j:u64 in 0..next.levels[i].renderers.len() { next.levels[i].renderers[j]=Renderer { id:remap(pairs,next.levels[i].renderers[j].id) } }
+    }
+    std.web.store<u64>(p,std.web.Ref.new(move next).id())
+}
 pub fn LODGroup.SetLODs(g:LODGroup,lods:[LOD]) { g.rows().edit { s =>
     for i:u64 in 0..s.levels.len() { for r in s.levels[i].renderers { renderLODVisible(r,true) } }
     s.levels=renderLevels(lods)
@@ -156,17 +177,27 @@ pub fn Renderer.lodGroupMask(r:Renderer) -> u32 {
 }
 pub fn Renderer.isLOD0(r:Renderer) -> bool { let mask=r.lodGroupMask(); mask==0 || (mask & 1u32)!=0 }
 
-// Only meshes with an explicit level chain need a camera-dependent draw range.
-// Each filter owns its range because a shared mesh can occur at two distances.
+// Only meshes with levels need a level for each camera. The geometry of a level is shared (src/mesh/levels.blood).
 struct RenderMeshLevel {
     filter:MeshFilter
-    source:u64=0
-    geometry:Option<three.BufferGeometry> = .None
+    // The GameObject, and the mesh that counts this filter as a user.
+    object:u64=0
+    mesh:Option<Mesh> = .None
+    // What the pass found and did last: the Renderer, the level (-1 for the whole mesh), the stamp of the mesh
+    // and the geometry of the node. While all are equal, the pass changes nothing.
+    renderer:u64=0
+    level:i32=-1
+    stamp:u32=0
+    geometry:u32=0
 }
+// Something that a level depends on changed: the next level pass looks at all entries.
+fn renderLevelsChanged() { renderState().edit { s => s.levelsChanged=true } }
 fn renderTrackFilter(f:MeshFilter) {
+    let object=Component { id:f.id }.gameObject().id
     renderState().edit { s =>
         for level in s.meshLevels { if level.filter.id==f.id { return } }
-        s.meshLevels.push(RenderMeshLevel { filter:f })
+        s.meshLevels.push(RenderMeshLevel { filter:f,object })
+        s.levelsChanged=true
     }
 }
 fn renderTrackLevels(mesh:Mesh) {
@@ -175,55 +206,187 @@ fn renderTrackLevels(mesh:Mesh) {
         if f.data().mesh.id==mesh.id { renderTrackFilter(f) }
     }
 }
+// The geometry of the node of an object, or .None: the node of a sprite, a sprite mask or a loaded character is a
+// group. The level code reads the geometry of a node only here.
+fn renderNodeGeometry(node:three.Object3D) -> Option<three.BufferGeometry> {
+    if node.isMesh() { .Some(node.geometry()) } else { .None }
+}
+// The node of an object that the game holds (Renderer.object3D) stays the same node and takes the whole mesh. The
+// level pass gives it no level of its own from here on. A level of a script (SetLods) comes back with the next pass.
+fn renderKeepWhole(object:u64) {
+    let shown=world().edit { w =>
+        let row=poseIndex(w,object)
+        w.poses[row].own=true
+        let found:Option<three.BufferGeometry> = .None
+        if w.poses[row].mesh is .Some(node) { found=renderNodeGeometry(node) }
+        found
+    }
+    if shown is .Some(level) {
+        let full=renderFullGeometry(object,level)
+        if full.id!=level.id {
+            renderLevelGeometry(object,full)
+            // Also a pass that looks at a part of the entries sees this one.
+            renderLevelsChanged()
+        }
+    }
+}
+// Gives the node of an object another geometry. Unity instancing takes it into the group of that geometry next frame.
+fn renderLevelGeometry(object:u64,next:three.BufferGeometry) {
+    world().edit { w =>
+        let row=poseIndex(w,object)
+        let node=w.poses[row].mesh ?? return
+        let shown=renderNodeGeometry(node) ?? return
+        if shown.id==next.id { return }
+        // A static batch has its own copy of the vertices: its node takes the geometry and stays out of the scene.
+        let grouped=false
+        if w.poses[row].instance is .Some(entry) { grouped=entry.group!=0 }
+        if grouped { leaveGroup(mut w,w.slots[idx(object)].parts[0]) }
+        node.setGeometry(next)
+        if grouped { recheckObject(mut w,object) }
+    }
+}
+// The geometry of a node, as a full mesh. A copy of a node that shows a level, such as a clone or a static batch,
+// starts from it: the level can go before a pass looks at the copy.
+fn renderFullGeometry(object:u64,shown:three.BufferGeometry) -> three.BufferGeometry {
+    renderState().edit { s =>
+        for level in s.meshLevels {
+            if level.object==object && level.geometry==shown.id { if level.mesh is .Some(mesh) { return mesh.geometry } }
+        }
+        shown
+    }
+}
+// What a static batch copies: level 0 of a mesh with levels, not the level that its node draws now.
+fn renderStaticGeometry(g:GameObject,shown:three.BufferGeometry) -> three.BufferGeometry {
+    let filter=g.GetComponent(71)
+    if filter.id!=0 {
+        let mesh=MeshFilter { id:filter.id }.data().mesh
+        if meshHasLevels(mesh) && mesh.subMeshCount()==1 { return meshStaticGeometry(mesh) }
+    }
+    renderFullGeometry(g.id,shown)
+}
+// The level of a script, as Unity selects it.
+fn renderScriptLevel(c:Camera,r:Renderer,plan:MeshLevelPlan) -> i32 {
+    let level=r.forceMeshLod().to_i32()
+    if level<0 && plan.curve.IsValid() {
+        let bounds=r.bounds()
+        let half=if c.orthographic() { c.orthographicSize() } else {
+            Vector3.Distance(c.transform().position(),bounds.center)*Mathf.Tan(c.fieldOfView()*0.00872664626)
+        }
+        let pixels=bounds.extents.magnitude()*c.pixelHeight().to_f32()/Mathf.Max(half,0.00001)
+        let ratio=Mathf.Max(QualitySettings.meshLodThreshold(),0.00001)/Mathf.Max(pixels,0.00001)
+        level=Mathf.FloorToInt(plan.curve.lodBias+plan.curve.lodSlope*Mathf.Log(ratio,2.0)+r.meshLodSelectionBias())
+    }
+    std.num.clamp(level,0i32,plan.lodCount-1)
+}
+// The view of a camera for the levels of the engine: m11 is 1 over the tangent of half the vertical field of view,
+// or 1 over the orthographic size.
+@derive(Copy) struct RenderLevelView { position:Vector3=Vector3 {}, pixels:f32=0.0, orthographic:bool=false }
+fn renderLevelView(c:Camera) -> RenderLevelView {
+    RenderLevelView { position:c.transform().position(),pixels:c.projectionMatrix().m11*c.pixelHeight().to_f32(),orthographic:c.orthographic() }
+}
+// The largest level of the engine whose error is below half a pixel at the nearest point of the bounds of the object.
+fn renderInnerLevel(view:RenderLevelView,t:Transform,plan:MeshLevelPlan) -> i32 {
+    let m=t.localToWorldMatrix()
+    let b=plan.bounds
+    let center=m.MultiplyPoint3x4(b.center)
+    let e=b.extents
+    // The distance from the camera to the box of the object.
+    let dx=Mathf.Max(0.0,Mathf.Abs(view.position.x-center.x)-(Mathf.Abs(m.m00)*e.x+Mathf.Abs(m.m01)*e.y+Mathf.Abs(m.m02)*e.z))
+    let dy=Mathf.Max(0.0,Mathf.Abs(view.position.y-center.y)-(Mathf.Abs(m.m10)*e.x+Mathf.Abs(m.m11)*e.y+Mathf.Abs(m.m12)*e.z))
+    let dz=Mathf.Max(0.0,Mathf.Abs(view.position.z-center.z)-(Mathf.Abs(m.m20)*e.x+Mathf.Abs(m.m21)*e.y+Mathf.Abs(m.m22)*e.z))
+    let scale=Mathf.Sqrt(Mathf.Max(m.m00*m.m00+m.m10*m.m10+m.m20*m.m20,Mathf.Max(m.m01*m.m01+m.m11*m.m11+m.m21*m.m21,m.m02*m.m02+m.m12*m.m12+m.m22*m.m22)))
+    // e * scale * m11 / distance is the error as a part of half the screen height, and half a pixel is 1 / height.
+    let limit=if view.orthographic { 1.0f32 } else { Mathf.Sqrt(dx*dx+dy*dy+dz*dz) }
+    let level=0i32
+    for k:u64 in 0..plan.made { if plan.errors[k]*scale*view.pixels<limit { level=k.to_i32()+1 } }
+    level
+}
 fn renderMeshLevels(c:Camera) {
+    // A scene without levels has nothing to select.
+    if (renderState().edit { s => s.meshLevels.len()==0 }) { return }
+    let view=renderLevelView(c)
     let i=renderTrackedFilters()
+    // ponytail: with more than 256 entries, a pass looks at a quarter of them, so an object changes its level at
+    // most 3 frames late. Each change that the engine sees, and a cut of the camera, looks at all of them. Raise
+    // the limit of 256, or keep what can move, if 3 frames show.
+    let turn=renderState().edit { s =>
+        s.levelPass+=1
+        // A cut: another camera (so each of two cameras looks at all), another projection, or a move of more than
+        // 1 unit since the last pass. A turn alone selects the same levels.
+        let all=s.levelsChanged || s.meshLevels.len()<=256 || s.levelCamera!=c.id ||
+            view.pixels!=s.levelView.pixels || view.orthographic!=s.levelView.orthographic || Vector3.Distance(view.position,s.levelView.position)>1.0f32
+        s.levelsChanged=false
+        s.levelCamera=c.id
+        s.levelView=view
+        if all { 4u64 } else { s.levelPass%4 }
+    }
     while i>0 {
         i-=1
-        let f=renderState().edit { s => s.meshLevels[i].filter }
-        if !alive(f.id) {
-            renderState().edit { s =>
-                if s.meshLevels[i].geometry is .Some(old) { old.dispose() }
-                let _=s.meshLevels.swap_remove(i) ?? RenderMeshLevel { filter:f }
-            }
+        if turn<4 && i%4!=turn { continue }
+        let entry=renderState().edit { s => s.meshLevels[i] }
+        let f=entry.filter
+        // The mesh of the filter now. .None without the filter, and for a filter without a mesh.
+        let now:Option<Mesh> = .None
+        if alive(f.id) {
+            let mesh=f.data().mesh
+            if mesh.id!=0 { now=.Some(mesh) }
+        }
+        // A prefab is no user of the levels: they go with the last object of the scene. An entry is looked at
+        // here one time, when it is new, and its clones have entries of their own.
+        if entry.mesh is .None && alive(entry.object) && assetsIsTemplate(entry.object) {
+            renderState().edit { s => let _=s.meshLevels.swap_remove(i) ?? RenderMeshLevel { filter:f } }
+            renderLevelsChanged()
             continue
         }
-        let mesh=f.data().mesh
-        if mesh.id==0 || mesh.subMeshCount()!=1 { continue }
-        let g=Component { id:f.id }.gameObject()
-        let r=Renderer { id:g.GetComponent(72).id }
-        if r.id==0 || r.sharedMaterial().id==0 { continue }
-        let levels=mesh.lodCount()
-        let curve=mesh.lodSelectionCurve()
-        let level=r.forceMeshLod().to_i32()
-        if level<0 && levels>1 && curve.IsValid() {
-            let bounds=r.bounds()
-            let half=if c.orthographic() { c.orthographicSize() } else {
-                Vector3.Distance(c.transform().position(),bounds.center)*Mathf.Tan(c.fieldOfView()*0.00872664626)
-            }
-            let pixels=bounds.extents.magnitude()*c.pixelHeight().to_f32()/Mathf.Max(half,0.00001)
-            let ratio=Mathf.Max(QualitySettings.meshLodThreshold(),0.00001)/Mathf.Max(pixels,0.00001)
-            level=Mathf.FloorToInt(curve.lodBias+curve.lodSlope*Mathf.Log(ratio,2.0)+r.meshLodSelectionBias())
+        let before=if entry.mesh is .Some(old) { old.id } else { 0u64 }
+        let after=if now is .Some(mesh) { mesh.id } else { 0u64 }
+        if before!=after {
+            if entry.mesh is .Some(old) { meshLevelUsers(old,-1) }
+            if now is .Some(mesh) { meshLevelUsers(mesh,1) }
         }
-        let node=world().edit { w => w.poses[poseIndex(w,g.id)].mesh } ?? continue
-        let next=mesh.geometry
-        if levels>1 {
-            let range=mesh.GetLod(0,std.num.clamp(level,0i32,levels-1))
-            next=renderState().edit { s =>
-                if s.meshLevels[i].source!=mesh.id {
-                    let copy=three.BufferGeometry.new()
-                    let _=copy.copyFrom(mesh.geometry)
-                    if s.meshLevels[i].geometry is .Some(old) { old.dispose() }
-                    s.meshLevels[i].geometry=.Some(copy)
-                    s.meshLevels[i].source=mesh.id
+        let plan=if now is .Some(mesh) { meshLevelPlan(mesh) } else { MeshLevelPlan {} }
+        if !plan.hasLevels() {
+            // The node can show a level that goes now.
+            if alive(entry.object) {
+                if now is .Some(mesh) { renderLevelGeometry(entry.object,mesh.geometry) }
+                // Without a mesh, the node keeps what the filter gave it. Only a level that goes now is replaced.
+                else if entry.mesh is .Some(old) {
+                    let drawn=world().edit { w => if w.poses[poseIndex(w,entry.object)].mesh is .Some(node) { if renderNodeGeometry(node) is .Some(g) { g.id } else { 0u32 } } else { 0u32 } }
+                    if entry.level>=0 && drawn==entry.geometry { renderLevelGeometry(entry.object,old.geometry) }
                 }
-                s.meshLevels[i].geometry ?? mesh.geometry
             }
-            let old=next.drawRange()
-            if old.start!=range.indexStart.to_f64() || old.count!=range.indexCount.to_f64() {
-                next.setDrawRange(range.indexStart.to_f64(),range.indexCount.to_f64())
-            }
+            if now is .Some(mesh) { meshLevelUsers(mesh,-1) }
+            renderLevelsChanged()
+            renderState().edit { s => let _=s.meshLevels.swap_remove(i) ?? RenderMeshLevel { filter:f } }
+            continue
         }
-        if node.geometry().id!=next.id { r.node().setGeometry(next) }
+        let mesh=now ?? continue
+        let renderer=entry.renderer
+        if renderer==0 || !alive(renderer) { renderer=GameObject { id:entry.object }.GetComponent(72).id }
+        // Whether the node is on the screen, and the geometry that it draws. A group counts as no node. A node that
+        // the game holds counts as off the screen for the levels that the engine makes: it draws the whole mesh.
+        let node=world().edit { w =>
+            let found=(false,0u32)
+            if w.poses[poseIndex(w,entry.object)].mesh is .Some(node) {
+                if renderNodeGeometry(node) is .Some(g) { found=(node.visible() && (plan.lodCount>1 || !w.poses[poseIndex(w,entry.object)].own),g.id) }
+            }
+            found
+        }
+        // -1 is the whole mesh. A hidden object keeps it, so a prefab makes no level.
+        let level=-1i32
+        if node.0 && plan.subs==1 && renderer!=0 {
+            let r=Renderer { id:renderer }
+            level=if plan.lodCount>1 { renderScriptLevel(c,r,plan) }
+                else if r.forceMeshLod()<0 { renderInnerLevel(view,GameObject { id:entry.object }.transform(),plan) } else { 0i32 }
+        }
+        if before==after && level==entry.level && plan.stamp==entry.stamp && node.1==entry.geometry { continue }
+        // A hidden object of one submesh takes level 0, which sets the draw range of the mesh: when it appears, it can
+        // wait up to 3 frames for its level.
+        let next=if level<0 && plan.subs!=1 { mesh.geometry } else { meshLevelGeometry(mesh,std.num.max(level,0i32)) }
+        renderLevelGeometry(entry.object,next)
+        // Without a mesh node there is nothing to draw: the entry keeps 0, so the next pass leaves it.
+        let id=if node.1==0u32 { 0u32 } else { next.id }
+        renderState().edit { s => s.meshLevels[i]=RenderMeshLevel { filter:f,object:entry.object,mesh:.Some(mesh),renderer,level,stamp:plan.stamp,geometry:id } }
     }
 }
 pub fn renderTrackedFilters() -> u64 { renderState().edit { s => s.meshLevels.len() } }

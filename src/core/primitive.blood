@@ -68,7 +68,7 @@ fn combine(parts:Vec<Component>) {
                 let material=mesh.material()
                 // Keep grouped submeshes on their original node so no slot is lost.
                 if material.isMaterialList() { continue }
-                let geometry=mesh.geometry()
+                let geometry=renderStaticGeometry(part.gameObject(),mesh.geometry())
                 if geometry.getAttribute("position") is .Some(position) {
                     if geometry.getIndex() is .Some(index) {
                         let mask=mesh.layers().mask()
@@ -98,7 +98,7 @@ fn combine(parts:Vec<Component>) {
             for tid in group.ids {
                 let r=w.slots[idx(tid)].row
                 if w.poses[r].mesh is .Some(mesh) {
-                    let index=batch.addInstance(batch.addGeometry(mesh.geometry()))
+                    let index=batch.addInstance(batch.addGeometry(renderStaticGeometry((Component { id:tid }).gameObject(),mesh.geometry())))
                     mesh.removeFromParent()
                     w.poses[r].instance=.Some(Instance { batch,index })
                 }

@@ -1,0 +1,184 @@
+// What a game holds from the bridge while the engine draws levels of detail, for test/bridge.mjs (PRD-042). Two far
+// copies of an imported model draw a reduced level. The game takes the object of one, and finds the reduced geometry
+// of the other in the scene. Then each press of N runs one step with a mesh that has levels of a script (SetLods):
+// the game takes objects, and the level that it forces still draws. test/bridge.mjs writes the model into
+// assets/Resources.
+namespace handle
+pub fn root() {}
+pub struct Driver { component: Component }
+pub struct State {
+    mesh: Mesh
+    held: GameObject
+    walked: GameObject
+    node: Option<three.Object3D> = .None
+    frame: i32 = 0
+    ball: Mesh
+    material: Material
+    items: Vec<GameObject> = []
+    step: i32 = 0
+}
+fn state() -> std.web.Ref<State> { std.web.Ref.from_id<State>(std.web.load<u64>(UnityEngine.stateRoot(29))) }
+
+const FAR: f32 = 40
+const RINGS: i32 = 32
+const SEGMENTS: i32 = 64
+
+// A unit sphere with three index lists: every vertex, every second and every fourth one.
+fn ball() -> Mesh {
+    let points: Vec<Vector3> = []
+    let triangles: Vec<i32> = []
+    let ranges: Vec<MeshLodRange> = []
+    for r in 0..RINGS + 1 {
+        let a = Mathf.PI * r.to_f32() / RINGS.to_f32()
+        for s in 0..SEGMENTS + 1 {
+            let b = 2.0f32 * Mathf.PI * s.to_f32() / SEGMENTS.to_f32()
+            points.push(Vector3.new(Mathf.Sin(a) * Mathf.Cos(b), Mathf.Cos(a), Mathf.Sin(a) * Mathf.Sin(b)))
+        }
+    }
+    for level in 0..3i32 {
+        let step = 1i32 << level
+        let start = triangles.len().to_u32()
+        for r in 0..RINGS / step {
+            for s in 0..SEGMENTS / step {
+                let at = r * step * (SEGMENTS + 1) + s * step
+                let below = at + step * (SEGMENTS + 1)
+                triangles.push(at); triangles.push(at + step); triangles.push(below)
+                triangles.push(at + step); triangles.push(below + step); triangles.push(below)
+            }
+        }
+        ranges.push(MeshLodRange.new(start, triangles.len().to_u32() - start))
+    }
+    let mesh = Mesh.new()
+    mesh.vertices = points.view_of()
+    mesh.triangles = triangles.view_of()
+    mesh.RecalculateNormals()
+    mesh.lodCount = 3
+    mesh.lodSelectionCurve = Mesh.LodSelectionCurve.new(1.0f32, 8.0f32)
+    mesh.SetLods(ranges.view_of(), 0)
+    mesh
+}
+
+
+pub fn RuntimeInitializeOnLoadMethod() {
+    let camera = GameObject.new("Camera").AddComponent<Camera>()
+    camera.fieldOfView = 60
+    camera.farClipPlane = 1000
+    let prefab = Resources.Load<GameObject>("models/bumpy")
+    let mesh = prefab.GetComponentInChildren<MeshFilter>(true).sharedMesh
+    let held = Object.Instantiate(prefab, Vector3.new(-2, 0, FAR), Quaternion.identity())
+    let walked = Object.Instantiate(prefab, Vector3.new(2, 0, FAR), Quaternion.identity())
+    let at = std.web.cells<u64>(1)
+    std.web.store<u64>(at, std.web.Ref.new(State { mesh, held, walked, ball: ball(), material: Material.new(Shader.Find("Unlit/Color")) }).id())
+    UnityEngine.setStateRoot(29, at)
+    let _ = GameObject.new("Driver").AddComponent<Driver>()
+}
+
+// A ThreeBlood mesh of the game that draws a geometry of the engine, at a height of its own.
+fn draw(geometry: three.BufferGeometry, y: f64) {
+    let item = three.Mesh.new(geometry, .Some(three.MeshNormalMaterial.new()))
+    let _ = item.position().set(0.0, y, -40.0)
+    let _ = ThreeBlood.scene().add(item)
+}
+
+// A ball of 4,096 triangles at level 0 and 1,024 at level 1, in front of the camera of the steps.
+fn put(mut s: State, x: f32, level: i16) -> MeshRenderer {
+    let item = GameObject.new("ball")
+    item.AddComponent<MeshFilter>().sharedMesh = s.ball
+    let renderer = item.AddComponent<MeshRenderer>()
+    renderer.sharedMaterial = s.material
+    renderer.forceMeshLod = level
+    item.transform.position = Vector3.new(1000.0f32 + x, 0, 6)
+    s.items.push(item)
+    renderer
+}
+
+fn clear(mut s: State) {
+    for i: u64 in 0..s.items.len() { Object.Destroy(s.items[i]) }
+    s.items.clear()
+}
+
+// Whether the object of this renderer is the same at a second call.
+fn same(name: str, renderer: MeshRenderer, node: three.Object3D) {
+    Debug.Log("handle ${name} ${renderer.object3D().id() == node.id()}")
+}
+
+fn scripted(mut s: State) {
+    let step = s.step
+    // The camera looks at a place with no other object.
+    if step == 1 { GameObject.Find("Camera").transform.position = Vector3.new(1000, 0, 0) }
+    // The object first, the forced level after.
+    if step == 2 { let _ = put(mut s, 0, 0i16) }
+    if step == 3 {
+        let renderer = s.items[0].GetComponent<MeshRenderer>()
+        let node = renderer.object3D()
+        renderer.forceMeshLod = 1i16
+        s.node = .Some(node)
+        same("forced after", renderer, node)
+    }
+    // The level that the held object draws goes, and it is made again.
+    if step == 4 { s.ball.vertices = s.ball.vertices }
+    if step == 5 {
+        if s.node is .Some(node) { same("edited", s.items[0].GetComponent<MeshRenderer>(), node) }
+    }
+    // The forced level first, the object after.
+    if step == 6 {
+        clear(mut s)
+        let _ = put(mut s, 0, 1i16)
+    }
+    if step == 7 {
+        let renderer = s.items[0].GetComponent<MeshRenderer>()
+        same("forced before", renderer, renderer.object3D())
+    }
+    // A group of 10 copies that draw in one call.
+    if step == 8 {
+        clear(mut s)
+        s.material.enableInstancing = true
+        for i in 0..10i32 { let _ = put(mut s, (i.to_f32() - 4.5f32) * 0.5f32, 0i16) }
+    }
+    if step == 9 {
+        let renderer = s.items[0].GetComponent<MeshRenderer>()
+        let node = renderer.object3D()
+        renderer.forceMeshLod = 1i16
+        same("group after", renderer, node)
+    }
+    if step == 10 { s.items[1].GetComponent<MeshRenderer>().forceMeshLod = 1i16 }
+    if step == 11 {
+        let renderer = s.items[1].GetComponent<MeshRenderer>()
+        same("group before", renderer, renderer.object3D())
+    }
+}
+
+fn Driver.Update(mut this: Driver) {
+    state().edit { s =>
+        if Input.GetKeyDown(KeyCode.N) {
+            s.step += 1
+            scripted(mut s)
+        }
+        if s.step > 0 { return }
+        s.frame += 1
+        let renderer = s.held.GetComponentInChildren<MeshRenderer>(true)
+        if s.frame == 5 {
+            let node = renderer.object3D()
+            let _ = node.add(three.Mesh.new(three.BoxGeometry.new(0.5, 0.5, 0.5), .Some(three.MeshNormalMaterial.new())))
+            s.node = .Some(node)
+            // The walk of the scene finds the object that the game did not take: it draws a reduced geometry.
+            let whole = s.mesh.geometry().id
+            let found: Vec<three.BufferGeometry> = []
+            ThreeBlood.scene().traverse { n => if n.isMesh() && found.len() == 0 { if n.geometry().id != whole && n.geometry().getAttribute("uv") is .Some(_) { found.push(n.geometry()) } } }
+            Debug.Log("handle walked ${found.len()}")
+            if found.len() > 0 { draw(found[0], -2.0) }
+        }
+        // Another level, by the distance.
+        if s.frame == 8 { GameObject.Find("Camera").transform.position = Vector3.new(0, 0, -40) }
+        if s.frame == 11 {
+            if s.node is .Some(node) {
+                draw(node.geometry(), 2.0)
+                let again = renderer.object3D()
+                Debug.Log("handle same ${again.id() == node.id()} whole ${again.geometry().id == s.mesh.geometry().id}")
+            }
+        }
+        // The imported mesh loses its levels.
+        if s.frame == 14 { s.mesh.vertices = s.mesh.vertices }
+        if s.frame == 18 { Debug.Log("handle done") }
+    }
+}

@@ -2,6 +2,11 @@ namespace UnityEngine
 struct RenderState {
     writeSlots:[RenderWriteSlot;8]=[RenderWriteSlot {};8]
     meshLevels:Vec<RenderMeshLevel> = []
+    // For a level pass that looks at a part of the entries (src/render/lod.blood).
+    levelsChanged:bool=false
+    levelCamera:u64=0
+    levelView:RenderLevelView=RenderLevelView {}
+    levelPass:u64=0
     mipGroups:Vec<RenderMipGroup> = []
     procedural:Vec<RenderPrimitive> = []
     primitiveCount:u64=0
@@ -23,6 +28,7 @@ struct RenderState {
     submissions:Vec<RenderSubmission> = []
     submitted:u64=0
     materials:Vec<RenderMaterial> = []
+    tints:Vec<Material> = []
     primitives:Vec<Mesh> = Vec.filled(6,Mesh {})
     fallback:Material=Material {}
     names:Map<u64,str> = Map.new()
@@ -53,10 +59,10 @@ struct RenderState {
 }
 fn renderState() -> std.web.Ref<RenderState> {
     if stateRoot(6)==0 {
-        registerComponent(36,(std.mem.size_of<RenderCamera>()+7)/8*8)
-        registerComponent(66,8)
+        registerComponent(36,(std.mem.size_of<RenderCamera>()+7)/8*8,.Some(cameraDrop),.Some(cameraRowClone))
+        registerComponent(66,8,.Some(lodDrop),.Some(lodClone))
         registerComponent(71,(std.mem.size_of<MeshFilterData>()+7)/8*8)
-        registerComponent(72,(std.mem.size_of<RenderBinding>()+7)/8*8)
+        registerComponent(72,(std.mem.size_of<RenderBinding>()+7)/8*8,.Some(bindingDrop),.Some(bindingClone))
         let state=RenderState { callbacks:std.web.Ref.new(RenderCallbacks {}).id() }
         state.maxLOD[0]=2147483647
         setStateRoot(6,std.web.Ref.new(move state).id())

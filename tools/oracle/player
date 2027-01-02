@@ -1,6 +1,7 @@
 #!/bin/sh
 # tools/oracle/player <folder with .cs cases> <out folder>   Builds a Linux player of the cases and runs them in it.
 # For states that a batch editor gets wrong, such as the default reflection cubemap (PRD-031 round 2).
+# ORACLE_ARGS holds more arguments for the player, such as -force-vulkan: the default is OpenGL.
 # Commit the results in test/golden/<test>/, so a test needs no Unity.
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -25,6 +26,6 @@ grep -E "error CS|Oracle player" "$project/build.log" | sort -u | head -40 >&2 |
 [ "$status" -eq 0 ] || exit "$status"
 status=0
 # No -batchmode: a realtime ReflectionProbe renders only when the player loop draws frames.
-"$root/tools/gpu-lock" -s timeout "${ORACLE_TIMEOUT:-600}" "$player/oracle.x86_64" -oracleOut "$out" -logFile "$project/player.log" -screen-width 640 -screen-height 360 -screen-fullscreen 0 || status=$?
+"$root/tools/gpu-lock" -s timeout "${ORACLE_TIMEOUT:-600}" "$player/oracle.x86_64" -oracleOut "$out" -logFile "$project/player.log" -screen-width 640 -screen-height 360 -screen-fullscreen 0 ${ORACLE_ARGS:-} || status=$?
 grep -E "Oracle (case|finished|failed)" "$project/player.log" | sort -u | head -40 >&2 || true
 exit "$status"

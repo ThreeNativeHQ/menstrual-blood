@@ -362,6 +362,8 @@ fn Work.emit(mut w: Work, t: blood.Surface, id: blood.SurfaceExprId, want: str, 
             if name == "null" { return Out { pieces: [text(".None")], ty: "null" } }
             for v in w.outside { if v.name == name { w.fail(from, "a listener runs later, so it cannot use the local `$name`. Keep the value in a field of the script, or read it from the event"); break } }
             let known = w.table.values.get_cloned("${w.ns}.$name") ?? functionType(w.fun(name))
+            // A constant of the engine with a bare name: typeof(ReliableSequencedPipelineStage).
+            if known == "" && w.unity(name) == "" && w.table.values.get_cloned("UnityEngine.$name") is .Some(ty) { return Out { pieces: [text("UnityEngine.$name")], ty } }
             w.reference(from, to, name, known)
         }
         .Field { base, name } => {

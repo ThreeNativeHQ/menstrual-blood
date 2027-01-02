@@ -1,0 +1,146 @@
+// Loaded models with levels, one object on the screen in each scene, for test/mesh.mjs levels (PRD-042). A scene
+// lasts three frames. test/mesh/levels.mjs writes the two models into assets/Resources and compares the pictures.
+namespace loaded
+pub fn root() {}
+pub struct Driver { component: Component }
+@derive(Copy) pub struct Scene { model: u64, z: f32, forced: bool, buffered: bool = false, cleared: bool = false, destroyed: bool = false, reborn: bool = false, step: i32 = 0 }
+pub struct State {
+    objects: Vec<GameObject> = []
+    scenes: Vec<Scene> = []
+    // The objects that the last scenes made.
+    made: Vec<GameObject> = []
+}
+fn state() -> std.web.Ref<State> { std.web.Ref.from_id<State>(std.web.load<u64>(UnityEngine.stateRoot(29))) }
+
+pub fn RuntimeInitializeOnLoadMethod() {
+    let camera = GameObject.new("Camera").AddComponent<Camera>()
+    camera.fieldOfView = 60
+    camera.nearClipPlane = 0.1f32
+    camera.farClipPlane = 30000
+    camera.clearFlags = CameraClearFlags.SolidColor
+    camera.backgroundColor = Color.new(0.1f32, 0.1f32, 0.15f32, 1.0f32)
+    let sun = GameObject.new("Sun").AddComponent<Light>()
+    sun.type = LightType.Directional
+    sun.transform.rotation = Quaternion.Euler(40, -30, 0)
+    let names: Vec<str> = ["models/tinted", "models/checked"]
+    let s = State {}
+    for m: u64 in 0..2 {
+        let object = Object.Instantiate(Resources.Load<GameObject>(names[m]), Vector3.new(0, 0, 10), Quaternion.identity())
+        s.objects.push(object)
+        let mesh = object.GetComponentInChildren<MeshFilter>(true).sharedMesh()
+        // Scripts see the mesh of the file (AC-8).
+        Debug.Log("mesh $m lodCount ${mesh.lodCount()} triangles ${mesh.triangles.len()} vertices ${mesh.vertexCount()}")
+        let errors = UnityEngine.meshLevelErrors(mesh)
+        let depth = mesh.bounds().extents.z
+        // The model fills the height of the screen, and an eighth of it.
+        s.scenes.push(Scene { model: m, z: 1.7320508f32, forced: false })
+        Debug.Log("scene ${s.scenes.len() - 1} model $m full")
+        s.scenes.push(Scene { model: m, z: 13.8564f32, forced: false })
+        Debug.Log("scene ${s.scenes.len() - 1} model $m eighth")
+        // Just behind the distance where each level starts: half a pixel of error, the most that it shows.
+        for k: u64 in 0..errors.len() {
+            let z = errors[k] * camera.projectionMatrix().m11 * camera.pixelHeight().to_f32() * 1.002f32 + depth
+            s.scenes.push(Scene { model: m, z, forced: false })
+            Debug.Log("scene ${s.scenes.len() - 1} model $m level ${k + 1} distance $z error ${errors[k]}")
+            s.scenes.push(Scene { model: m, z, forced: true })
+            Debug.Log("scene ${s.scenes.len() - 1} model $m forced ${k + 1}")
+        }
+    }
+    // A script takes the vertex buffer of the mesh, which the card can write: the mesh has no levels after that.
+    // The last scene: the second model, at the distance of its second level.
+    let z = UnityEngine.meshLevelErrors(s.objects[1].GetComponentInChildren<MeshFilter>(true).sharedMesh())[1] * camera.projectionMatrix().m11 * camera.pixelHeight().to_f32() * 1.002f32 + s.objects[1].GetComponentInChildren<MeshFilter>(true).sharedMesh().bounds().extents.z
+    s.scenes.push(Scene { model: 1, z, forced: false, buffered: true })
+    Debug.Log("scene ${s.scenes.len() - 1} model 1 buffered 2")
+    // The first model with a level on the screen, then without its mesh, then both gone, then a new one.
+    let near = UnityEngine.meshLevelErrors(s.objects[0].GetComponentInChildren<MeshFilter>(true).sharedMesh())[1] * camera.projectionMatrix().m11 * camera.pixelHeight().to_f32() * 1.002f32 + s.objects[0].GetComponentInChildren<MeshFilter>(true).sharedMesh().bounds().extents.z
+    s.scenes.push(Scene { model: 0, z: near, forced: false })
+    Debug.Log("scene ${s.scenes.len() - 1} model 0 again 2")
+    s.scenes.push(Scene { model: 0, z: near, forced: false, cleared: true })
+    Debug.Log("scene ${s.scenes.len() - 1} model 0 cleared 2")
+    s.scenes.push(Scene { model: 0, z: near, forced: false, destroyed: true })
+    Debug.Log("scene ${s.scenes.len() - 1} model 0 destroyed 0")
+    s.scenes.push(Scene { model: 0, z: near, forced: false, reborn: true })
+    Debug.Log("scene ${s.scenes.len() - 1} model 0 reborn 2")
+    // What a script does before one render, to an object that draws a level.
+    let steps: Vec<str> = ["gone", "orphan", "batched", "cloned"]
+    for i: u64 in 0..steps.len() {
+        s.scenes.push(Scene { model: 0, z: near, forced: false, step: i.to_i32() + 1 })
+        Debug.Log("scene ${s.scenes.len() - 1} model 0 ${steps[i]} 0")
+    }
+    let at = std.web.cells<u64>(1)
+    std.web.store<u64>(at, std.web.Ref.new(move s).id())
+    UnityEngine.setStateRoot(29, at)
+    let _ = GameObject.new("Driver").AddComponent<Driver>()
+}
+
+fn instance(z: f32) -> GameObject {
+    Object.Instantiate(Resources.Load<GameObject>("models/tinted"), Vector3.new(0, 0, z), Quaternion.identity())
+}
+
+// The first frame of a step makes an object, which draws a level in that frame. The second one changes it.
+fn step(mut s: State, scene: Scene, frame: i32) {
+    if frame == 0 {
+        for item in s.made { Object.DestroyImmediate(item) }
+        s.made.truncate(0)
+        s.made.push(instance(scene.z))
+        // A static batch takes two renderers or more.
+        if scene.step == 3 { s.made.push(instance(scene.z)) }
+        // Made and destroyed before its first render, while prefabs of Resources are loaded.
+        if scene.step == 1 { Object.DestroyImmediate(instance(scene.z)) }
+    }
+    if frame != 1 || scene.step == 1 { return }
+    let object = s.made[0]
+    let filter = object.GetComponentInChildren<MeshFilter>(true)
+    // A clone of an object whose MeshFilter is gone.
+    if scene.step == 2 {
+        Object.DestroyImmediate(filter)
+        s.made[0] = Object.Instantiate(object)
+        Object.DestroyImmediate(object)
+    }
+    // A static batch of two of them, whose MeshFilters are gone.
+    if scene.step == 3 {
+        let root = GameObject.new("batch")
+        for item in s.made {
+            Object.DestroyImmediate(item.GetComponentInChildren<MeshFilter>(true))
+            item.transform.SetParent(root.transform, true)
+        }
+        StaticBatchingUtility.Combine(root)
+        s.made.truncate(0)
+        s.made.push(root)
+    }
+    // A clone just after the card can write the mesh, which drops its levels.
+    if scene.step == 4 {
+        let _ = filter.sharedMesh().GetVertexBuffer(0)
+        s.made[0] = Object.Instantiate(object)
+        Object.DestroyImmediate(object)
+    }
+}
+
+fn Driver.Update(mut this: Driver) {
+    let frame = Time.frameCount
+    // Both models are on the screen in the first frames, so that their textures and mipmaps are ready.
+    if frame == 5 { state().edit { s => for m: u64 in 0..s.objects.len() { s.objects[m].SetActive(false) } } }
+    if frame < 10 { return }
+    state().edit { s =>
+        let i = ((frame - 10) / 3).to_u64()
+        if i >= s.scenes.len() { return }
+        let scene = s.scenes[i]
+        let first = (frame - 10) % 3 == 0
+        if scene.step != 0 { step(mut s, scene, (frame - 10) % 3); return }
+        if scene.destroyed {
+            if first { for m: u64 in 0..s.objects.len() { Object.Destroy(s.objects[m]) } }
+            return
+        }
+        if scene.reborn {
+            if first { s.made.push(instance(scene.z)) }
+            return
+        }
+        for m: u64 in 0..s.objects.len() { s.objects[m].SetActive(m == scene.model) }
+        let object = s.objects[scene.model]
+        object.transform.position = Vector3.new(0, 0, scene.z)
+        // A filter that never had a mesh gives the empty value.
+        if scene.cleared && first { object.GetComponentInChildren<MeshFilter>(true).sharedMesh = GameObject.new("none").AddComponent<MeshFilter>().sharedMesh }
+        if scene.buffered { let _ = object.GetComponentInChildren<MeshFilter>(true).sharedMesh().GetVertexBuffer(0) }
+        object.GetComponentInChildren<MeshRenderer>(true).forceMeshLod = if scene.forced { 0i16 } else { -1i16 }
+    }
+}

@@ -1,0 +1,7 @@
+Package {
+    name: "holders"
+    src: "."
+    entry: "holders.root"
+    deps: [Dep { name: "UnityEngine", caps: [] }]
+    caps: []
+}

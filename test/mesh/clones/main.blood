@@ -1,0 +1,66 @@
+// Objects whose node has no geometry, for test/mesh.mjs levels (PRD-042): Object.Instantiate of a loaded character
+// in the scene and of a sprite, and the level pass on a sprite or a sprite mask that has a MeshFilter with levels.
+// test/mesh/levels.mjs writes the character and the model with levels into assets/Resources.
+namespace clones
+pub fn root() {}
+pub struct Driver { component: Component }
+pub struct State { sprite: GameObject = GameObject {}, mask: GameObject = GameObject {} }
+fn state() -> std.web.Ref<State> { std.web.Ref.from_id<State>(std.web.load<u64>(UnityEngine.stateRoot(29))) }
+
+pub fn RuntimeInitializeOnLoadMethod() {
+    let camera = GameObject.new("Camera").AddComponent<Camera>()
+    camera.fieldOfView = 60
+    let at = std.web.cells<u64>(1)
+    std.web.store<u64>(at, std.web.Ref.new(State {}).id())
+    UnityEngine.setStateRoot(29, at)
+    let _ = GameObject.new("Driver").AddComponent<Driver>()
+}
+
+// A MeshFilter with a model that has levels, on an object whose node is a group.
+fn filtered(name: str, mesh: Mesh) -> GameObject {
+    let item = GameObject.new(name)
+    item.transform.position = Vector3.new(0, 0, 5)
+    if name == "sprite with a filter" { let _ = item.AddComponent<SpriteRenderer>() } else { let _ = item.AddComponent<SpriteMask>() }
+    item.AddComponent<MeshFilter>().sharedMesh = mesh
+    item
+}
+
+fn Driver.Update(mut this: Driver) {
+    if Time.frameCount == 5 {
+        let character = Object.Instantiate(Resources.Load<GameObject>("models/mannequin"), Vector3.new(-1, -0.9f32, 5), Quaternion.identity())
+        character.name = "character"
+    }
+    if Time.frameCount == 10 {
+        let copy = Object.Instantiate(GameObject.Find("character"))
+        copy.transform.position = Vector3.new(1, -0.9f32, 5)
+        Debug.Log("character clone made")
+    }
+    if Time.frameCount == 15 {
+        let item = GameObject.new("sprite")
+        item.transform.position = Vector3.new(0, 0, 5)
+        item.AddComponent<SpriteRenderer>().sprite = Sprite.Create(Texture2D.new(4, 4), Rect.new(0, 0, 4, 4), Vector2.new(0.5f32, 0.5f32))
+        let _ = Object.Instantiate(item)
+        Debug.Log("sprite clone made")
+    }
+    if Time.frameCount == 20 {
+        let mesh = Resources.Load<GameObject>("models/bumpy").GetComponentInChildren<MeshFilter>(true).sharedMesh
+        state().edit { s =>
+            s.sprite = filtered("sprite with a filter", mesh)
+            s.mask = filtered("mask with a filter", mesh)
+        }
+    }
+    if Time.frameCount == 23 { Debug.Log("tracked ${UnityEngine.renderTrackedFilters()}") }
+    // The filter goes, and the object stays.
+    if Time.frameCount == 25 { state().edit { s => Object.Destroy(s.sprite.GetComponent<MeshFilter>()) } }
+    // The mesh loses its levels.
+    if Time.frameCount == 28 {
+        state().edit { s =>
+            let mesh = s.mask.GetComponent<MeshFilter>().sharedMesh
+            mesh.vertices = mesh.vertices
+        }
+    }
+    if Time.frameCount == 31 {
+        Debug.Log("tracked ${UnityEngine.renderTrackedFilters()}")
+        Debug.Log("levels pass done")
+    }
+}

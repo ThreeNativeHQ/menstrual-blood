@@ -1,5 +1,6 @@
 # Shared steps for tools/package and tools/package-mac.
 root=$(cd "$(dirname "$0")/.." && pwd)
+. "$root/tools/package-budget"
 [ $# -eq 1 ] || { echo "usage: tools/package <version>" >&2; exit 2; }
 version=$1
 pkg=$root/.package

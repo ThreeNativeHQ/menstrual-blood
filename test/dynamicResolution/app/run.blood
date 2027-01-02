@@ -1,0 +1,161 @@
+// The Linux player in a window. The resize of the window comes first, for a picture of it. Then a stack of transparent lit
+// layers over the whole view gives the graphics card a load that follows the number of pixels:
+// AC-1 measures it at the scales 1 and 0.5, AC-3 lets the automatic form reach 60 frames a second, and AC-4 has a script that
+// waits 20 ms. Before AC-4 the automatic form is switched off under the load. The app tunes the layers to a frame that needs
+// 70% of the pixels for the goal.
+namespace dynamicResolution
+
+const GOAL: f64 = 16.667
+const LOAD: f64 = 23.8
+
+pub struct Run {
+    component: Component
+    stage: i32 = 0
+    step: i32 = 0
+    glass: Material = null
+    layers: Vec<GameObject> = []
+    need: i32 = 16
+    hits: i32 = 0
+    auto: UnityEngine.AdaptivePerformance.AdaptiveResolution = UnityEngine.AdaptivePerformance.AdaptiveResolution.new()
+    start: f64 = 0.0
+    level: i32 = 0
+    changes: i32 = 0
+    low: f32 = 1
+    reached: f64 = -1.0
+}
+fn seconds() -> f64 { Time.realtimeSinceStartupAsDouble }
+fn averages() -> UnityEngine.AdaptivePerformance.FrameTiming {
+    let ap = UnityEngine.AdaptivePerformance.Holder.Instance
+    let status = ap.PerformanceStatus
+    status.FrameTiming
+}
+
+fn Run.Load(mut this: Run, count: i32) {
+    while this.layers.len().to_i32() < count {
+        let q = GameObject.CreatePrimitive(PrimitiveType.Quad)
+        q.transform.position = Vector3.new(0, 0, 3 + this.layers.len().to_f32() * 0.001)
+        q.transform.localScale = Vector3.new(30, 30, 1)
+        q.GetComponent<MeshRenderer>().sharedMaterial = this.glass
+        this.layers.push(q)
+    }
+    for i: u64 in 0..this.layers.len() { this.layers[i].SetActive(i.to_i32() < count) }
+}
+fn Run.Next(mut this: Run) { this.stage += 1; this.step = 0; this.start = seconds() }
+fn Run.Start(mut this: Run) {
+    QualitySettings.vSyncCount = 0
+    Application.targetFrameRate = 60
+    let m = Material.new(Shader.Find("Standard"))
+    m.color = Color.new(0.35, 0.72, 0.95, 0.5)
+    m.SetFloat("_Mode", 2)
+    m.SetInt("_SrcBlend", 5)
+    m.SetInt("_DstBlend", 10)
+    m.SetInt("_ZWrite", 0)
+    m.EnableKeyword("_ALPHABLEND_ON")
+    m.renderQueue = 3000
+    this.glass = m
+    for i: i32 in 0..4 {
+        let l = GameObject.new("Lamp").AddComponent<Light>()
+        l.type = LightType.Point
+        l.range = 30
+        l.transform.position = Vector3.new(if i % 2 == 0 { 2.0f32 } else { -2.0f32 }, if i < 2 { 2.0f32 } else { -2.0f32 }, 1)
+    }
+}
+// The changes of the automatic form, with the time since the start of the stage.
+fn Run.Watch(mut this: Run, name: str) {
+    let t = seconds() - this.start
+    let times = averages()
+    if this.auto.CurrentLevel != this.level {
+        this.level = this.auto.CurrentLevel
+        this.changes += 1
+        Debug.Log("$name change $t level ${this.level} scale ${ScalableBufferManager.widthScaleFactor} gpu ${times.AverageGpuFrameTime}")
+    }
+    if ScalableBufferManager.widthScaleFactor < this.low { this.low = ScalableBufferManager.widthScaleFactor }
+}
+fn Run.Update(mut this: Run) {
+    let step = this.step
+    this.step += 1
+    if this.stage == 0 {
+        if step == 20 { Screen.SetResolution(960, 540, false) }
+        if step == 90 { Debug.Log("window ${Screen.width} ${Screen.height}") }
+        if step == 300 { Screen.SetResolution(1280, 720, false); ScalableBufferManager.ResizeBuffers(1, 1); this.Next() }
+        return
+    }
+    if this.stage < 4 { FrameTimingManager.CaptureFrameTimings() }
+    if this.stage == 1 {
+        if step == 0 { this.Load(this.need) }
+        if step < 50 { return }
+        let gpu = averages().AverageGpuFrameTime.to_f64()
+        Debug.Log("tune ${this.need} $gpu")
+        let next = (this.need.to_f64() * LOAD / gpu + 0.5).to_i32()
+        let near = (gpu / LOAD - 1.0).abs() < 0.04
+        this.hits = if near { this.hits + 1 } else { 0 }
+        if this.hits == 2 { this.Next(); return }
+        if !near { this.need = Mathf.Clamp(next, 1, 4000) }
+        this.step = 0
+        return
+    }
+    if this.stage == 2 {
+        if step == 60 { Debug.Log("load 1 ${averages().AverageGpuFrameTime}"); ScalableBufferManager.ResizeBuffers(0.5, 0.5) }
+        if step == 120 { Debug.Log("load 0.5 ${averages().AverageGpuFrameTime}"); ScalableBufferManager.ResizeBuffers(1, 1); this.Load(0) }
+        if step == 200 { this.auto.Enabled = true; this.Load(this.need); this.Next() }
+        return
+    }
+    if this.stage == 3 {
+        this.Watch("auto")
+        let t = seconds() - this.start
+        let gpu = averages().CurrentGpuFrameTime.to_f64()
+        if this.reached < 0.0 && this.changes > 0 && averages().AverageFrameTime.to_f64() <= GOAL * 1.05 {
+            this.reached = t
+            Debug.Log("auto reached $t scale ${ScalableBufferManager.widthScaleFactor} gpu $gpu")
+        }
+        if t > 14.0 {
+            Debug.Log("auto end ${averages().AverageFrameTime} scale ${ScalableBufferManager.widthScaleFactor}")
+            this.Load(0)
+            this.Next()
+        }
+        return
+    }
+    if this.stage == 4 {
+        this.Watch("idle")
+        let t = seconds() - this.start
+        if this.auto.CurrentLevel == 0 { Debug.Log("idle returned $t"); this.low = 1; this.changes = 0; this.Next() }
+        else if t > 20.0 { Debug.Log("idle never"); this.Next() }
+        return
+    }
+    if this.stage == 5 {
+        // The off switch: the automatic form lowers the scale, then Enabled = false gives the scale 1 under the same load.
+        if step == 0 { this.Load(this.need) }
+        let t = seconds() - this.start
+        let scale = ScalableBufferManager.widthScaleFactor
+        if this.auto.Enabled {
+            if scale < 1 || t > 10.0 {
+                Debug.Log("off at $t scale $scale")
+                this.auto.Enabled = false
+                this.low = 1
+                this.start = seconds()
+            }
+            return
+        }
+        if scale < this.low { this.low = scale }
+        if t < 3.0 { return }
+        Debug.Log("off end ${averages().AverageGpuFrameTime} scale $scale low ${this.low}")
+        this.low = 1
+        this.changes = 0
+        this.auto.Enabled = true
+        this.Load(0)
+        this.Next()
+        return
+    }
+    this.Watch("script")
+    let begin = seconds()
+    while seconds() - begin < 0.020 { }
+    if begin - this.start > 5.0 {
+        let ap = UnityEngine.AdaptivePerformance.Holder.Instance
+        let status = ap.PerformanceStatus
+        let metrics = status.PerformanceMetrics
+        let limit = metrics.PerformanceBottleneck
+        Debug.Log("script low ${this.low} changes ${this.changes} cpu ${averages().AverageCpuFrameTime} limited ${limit == UnityEngine.AdaptivePerformance.PerformanceBottleneck.CPU}")
+        Debug.Log("done")
+        Application.Quit()
+    }
+}

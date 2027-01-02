@@ -1,0 +1,455 @@
+// Dynamic resolution: a camera with allowDynamicResolution draws its picture with fewer pixels into a target of its own,
+// and one linear copy fills its rectangle on the screen. The UI draws after it with all pixels of the screen.
+// A game that never calls ScalableBufferManager.ResizeBuffers has no state here and no work.
+namespace UnityEngine
+
+pub struct ScalableBufferManager {}
+
+// One copy to the screen. Each camera of a frame has its own, because the GPU reads the numbers at the end of the frame.
+@derive(Copy) struct DynamicCopy {
+    // The number of the copy in its frame.
+    slot: u64
+    scene: three.Object3D
+    material: three.Material
+    // The used part of the source (x, y), and its last texel center (z, w).
+    part: tsl.Node
+    source: three.RenderTarget
+}
+struct DynamicState {
+    width: f32 = 1.0f32
+    height: f32 = 1.0f32
+    // The scale of the cameras of this frame. A callback that changes the scale changes the next frame.
+    scale: Vector2 = Vector2 { x: 1.0, y: 1.0 }
+    // The picture in linear colors, with the size of the screen: without and with 4 samples. A smaller scale uses a part of
+    // it, so a change of the scale makes no texture.
+    plain: Option<three.RenderTarget> = .None
+    smooth: Option<three.RenderTarget> = .None
+    // The picture of a post processing chain of the game, which writes the colors of the display.
+    graded: Option<three.RenderTarget> = .None
+    // One copy for each source and number in a frame. This, the three targets and the lens are made when first needed and
+    // live as long as the app: a resize of the window gives the targets a new size, and nothing else frees them.
+    copies: Vec<DynamicCopy> = []
+    // The cameras of this frame in the order of their draws, and the next one.
+    order: Vec<Camera> = []
+    next: u64 = 0
+    used: u64 = 0
+    lens: Option<three.Object3D> = .None
+    // The target of the camera that draws now, its rectangle on the screen, and the size of its picture.
+    now: Option<three.RenderTarget> = .None
+    area: Rect = Rect {}
+    size: Vector2 = Vector2 {}
+    // The rectangle whose picture is in `below`: the next camera of a stack draws over it.
+    kept: Rect = Rect {}
+    below: Option<three.RenderTarget> = .None
+    // No camera has drawn to the screen in this frame. False when a callback makes this state in the middle of a frame.
+    fresh: bool = false
+    // The last camera of the frame has the colors of the display already.
+    final: bool = false
+    // The AdaptiveResolution that sets the scale, or 0.
+    scaler: u64 = 0
+}
+
+priv const DYNAMIC_SLOT: u64 = 46
+
+fn dynamicState() -> std.web.Ref<DynamicState> { std.web.Ref.from_id<DynamicState>(stateRoot(DYNAMIC_SLOT)) }
+fn dynamicStart() { if stateRoot(DYNAMIC_SLOT)==0 { setStateRoot(DYNAMIC_SLOT,std.web.Ref.new(DynamicState {}).id()) } }
+fn dynamicScale() -> Vector2 {
+    if stateRoot(DYNAMIC_SLOT)==0 { return Vector2.one() }
+    dynamicState().edit { s => Vector2 { x: s.width, y: s.height } }
+}
+// Unity has 20 factors, 0.05 to 1, and takes the smallest one that holds the value. A value that is above a factor by
+// its last bits still gets it, except at 4 of them (test/golden/dynamicResolution/values.json).
+fn dynamicFactor(value: f32) -> f32 {
+    for i: i32 in 1..20 {
+        let n=20-i
+        let factor=1.0f32-n.to_f32()*0.05f32
+        let over=if n==2 || n==7 || n==11 || n==13 { 0.0f32 } else if n==16 { 0.00000002f32 } else { 0.00000007f32 }
+        if value<=factor+over { return factor }
+    }
+    1.0
+}
+fn dynamicPixels(size: f32, factor: f32) -> f32 { Mathf.Ceil(size*factor) }
+
+pub fn ScalableBufferManager.widthScaleFactor() -> f32 { dynamicScale().x }
+pub fn ScalableBufferManager.heightScaleFactor() -> f32 { dynamicScale().y }
+pub fn ScalableBufferManager.ResizeBuffers(widthScale: f32, heightScale: f32) {
+    dynamicStart()
+    dynamicState().edit { s => s.width=dynamicFactor(widthScale); s.height=dynamicFactor(heightScale) }
+}
+
+// The factors of the surface of a camera: a target texture follows them only with useDynamicScale.
+fn Camera.dynamicFactors(c: Camera) -> Vector2 {
+    if stateRoot(DYNAMIC_SLOT)==0 { return Vector2.one() }
+    let t=c.renderTarget()
+    if t.id!=0 && !t.useDynamicScale() { Vector2.one() } else { dynamicScale() }
+}
+pub fn Camera.scaledPixelWidth(c: Camera) -> i32 { dynamicPixels(c.pixelWidth().to_f32(),c.dynamicFactors().x).to_i32() }
+pub fn Camera.scaledPixelHeight(c: Camera) -> i32 { dynamicPixels(c.pixelHeight().to_f32(),c.dynamicFactors().y).to_i32() }
+
+// The start of the cameras of a frame, before the ones that Camera.Render draws by hand.
+fn dynamicOn() -> bool { stateRoot(DYNAMIC_SLOT)!=0 }
+fn dynamicFrame(manual: Vec<Camera>, automatic: Vec<Camera>) {
+    dynamicState().edit { s =>
+        s.order.clear()
+        s.next=0
+        for i: u64 in 0..manual.len() { s.order.push(manual[i]) }
+        for i: u64 in 0..automatic.len() { s.order.push(automatic[i]) }
+    }
+    let scaler=dynamicState().edit { s => s.scaler }
+    if scaler!=0 { adaptiveFrame(std.web.Ref.from_id<AdaptiveScaler>(scaler)) }
+    dynamicState().edit { s => s.used=0; s.kept=Rect {}; s.fresh=true; s.final=false; s.scale=Vector2 { x: s.width, y: s.height } }
+}
+// True for a camera that keeps the picture of the camera below it, when a target has that picture.
+fn dynamicStacked(s: DynamicState, c: Camera, area: Rect) -> bool {
+    c.clearFlags()>=CameraClearFlags.Depth && c.allowDynamicResolution() && s.kept.width>0.0 && Rect.op_Equality(s.kept,area)
+}
+// True when a later camera keeps the depth of this one and cannot use the target of this one: it has not the flag, or
+// another rectangle, or a callback after it. The copy to the screen has the color only.
+// ponytail: this camera and its stack then draw at the full size. A copy of the depth to the screen keeps the scale.
+fn dynamicDepthNeeded(mut s: DynamicState, c: Camera, area: Rect, after: bool) -> bool {
+    let at=s.next
+    while at<s.order.len() && s.order[at].id!=c.id { at+=1 }
+    if at==s.order.len() { return false }
+    s.next=at+1
+    for i: u64 in at+1..s.order.len() {
+        let later=s.order[i]
+        if !alive(later.id) || later.renderTarget().id!=0 { continue }
+        let rect=later.area()
+        if rect.x>=area.xMax() || rect.xMax()<=area.x || rect.y>=area.yMax() || rect.yMax()<=area.y { continue }
+        let flags=later.clearFlags()
+        if flags>=CameraClearFlags.Depth && later.allowDynamicResolution() && !after && Rect.op_Equality(rect,area) { continue }
+        return flags==CameraClearFlags.Nothing
+    }
+    false
+}
+// The start of a camera that draws on the screen, before its callbacks. True when it draws into a target of this file.
+fn dynamicBegin(c: Camera, area: Rect, mut r: three.WebGPURenderer) -> bool {
+    if stateRoot(DYNAMIC_SLOT)==0 { return false }
+    let screen=c.surface()
+    let whole=area.width==screen.x && area.height==screen.y
+    let (before,after)=bridge().edit { b => (b.before is .Some(_),b.after is .Some(_)) }
+    dynamicState().edit { s =>
+        let stacked=dynamicStacked(s,c,area)
+        // At the scale 1 a plain camera needs no copy. A part of the screen and a chain of the game do: a clear of the
+        // GPU takes the whole screen, and a chain leaves its picture out of the target that the UI draws into.
+        let needed=dynamicDepthNeeded(mut s,c,area,after)
+        let wanted=!needed && c.allowDynamicResolution() && (s.scale.x<1.0 || s.scale.y<1.0 || before || after || !whole)
+        // Without the picture of the camera below it, a camera that keeps the picture draws over the screen.
+        if !wanted || (c.clearFlags()>=CameraClearFlags.Depth && (!stacked || after)) {
+            s.fresh=false
+            s.final=false
+            s.kept=Rect {}
+            return false
+        }
+        s.area=area
+        // A callback can draw the camera itself, with a chain or without one, so its target is bound before it runs.
+        if (before || after) && !stacked { dynamicGraded(mut s,mut r,screen) }
+        else { dynamicPlain(mut s,mut r,screen,stacked) }
+        true
+    }
+}
+// ponytail: a stacked camera has the samples of the first camera of its stack, whatever its allowMSAA says. Own samples need
+// a copy of the color and the depth between two targets.
+fn dynamicPlain(mut s: DynamicState, mut r: three.WebGPURenderer, screen: Vector2, stacked: bool) {
+    let many=r.samples!=0
+    let found=if stacked { s.below } else if many { s.smooth } else { s.plain }
+    let t=found ?? three.RenderTarget.new(1,1,three.RenderTargetOptions { type: .Some(three.HalfFloatType), samples: r.samples, stencilBuffer: r.stencil })
+    if found is .None { if many { s.smooth=.Some(t) } else { s.plain=.Some(t) } }
+    t.setSize(screen.x.to_u32(),screen.y.to_u32())
+    s.now=.Some(t)
+    s.below=.Some(t)
+    s.kept=s.area
+    s.size=Vector2 { x: dynamicPixels(s.area.width,s.scale.x), y: dynamicPixels(s.area.height,s.scale.y) }
+    dynamicView(s,t,s.area)
+    r.setRenderTarget(.Some(t))
+}
+// A chain of the game writes the colors of the display, and its passes take the size of the renderer. So for the time of
+// this camera the renderer is a smaller screen. The target keeps the size of the screen and gets a part: a callback that
+// draws the scene then has the same size as the copy to the screen, and ThreeBlood makes no target again inside a frame.
+// ponytail: a change of the scale makes the targets of the chain again. A chain with passes of a part needs ThreeBlood.
+fn dynamicGraded(mut s: DynamicState, mut r: three.WebGPURenderer, screen: Vector2) {
+    let width=dynamicPixels(screen.x,s.scale.x)
+    let height=dynamicPixels(screen.y,s.scale.y)
+    let t=s.graded ?? three.RenderTarget.new(1,1)
+    s.graded=.Some(t)
+    t.setSize(screen.x.to_u32(),screen.y.to_u32())
+    s.now=.Some(t)
+    s.size=Vector2 { x: width, y: height }
+    s.kept=Rect {}
+    dynamicView(s,t,s.area)
+    r.setRenderTarget(.None)
+    r.setOutputRenderTarget(.Some(t))
+    r.setSize(width.to_f64(),height.to_f64())
+}
+// After the callback before the camera. When the engine draws the camera, a stack needs its picture in linear colors.
+fn dynamicDrawn(skip: bool) {
+    if skip || (bridge().edit { b => b.after is .Some(_) }) { return }
+    let screen=renderSize(RenderTexture {})
+    ThreeBlood.renderer().edit { r =>
+        dynamicState().edit { s =>
+            if s.now is .None || s.now!=s.graded { return }
+            r.setOutputRenderTarget(.None)
+            r.setSize(screen.x.to_f64(),screen.y.to_f64())
+            dynamicPlain(mut s,mut r,screen,false)
+        }
+    }
+}
+// After the callbacks of the bridge. The picture of a chain goes to the screen now, and what follows draws over it.
+fn dynamicChained() {
+    if (dynamicState().edit { s => s.now is .Some(_) && s.now==s.graded }) { dynamicCopy() }
+}
+// The place of a rectangle of the screen in the target t.
+fn dynamicView(s: DynamicState, t: three.RenderTarget, rect: Rect) {
+    let x=s.size.x/s.area.width
+    let y=s.size.y/s.area.height
+    t.setViewport(three.Vector4.new(((rect.x-s.area.x)*x).to_f64(),((s.area.yMax()-rect.yMax())*y).to_f64(),(rect.width*x).to_f64(),(rect.height*y).to_f64()))
+}
+fn dynamicInside(rect: Rect, area: Rect) -> bool {
+    rect.x>=area.x-0.01 && rect.y>=area.y-0.01 && rect.xMax()<=area.xMax()+0.01 && rect.yMax()<=area.yMax()+0.01
+}
+// The target for a draw of GL and Graphics on a rectangle of the screen during the camera c.
+fn dynamicPlace(c: Camera, rect: Rect) -> Option<three.RenderTarget> {
+    if stateRoot(DYNAMIC_SLOT)==0 { return .None }
+    let (target,out): (Option<three.RenderTarget>,bool)=dynamicState().edit { s =>
+        // The renderer knows the graded target as its output. Before a stacked camera starts, its callbacks draw over the
+        // picture below it.
+        let held=if s.now is .Some(_) { s.now!=s.graded } else { c.id!=0 && dynamicStacked(s,c,c.area()) }
+        if !held { return (.None,false) }
+        // The target has no place outside the rectangle of the camera. Its picture goes to the screen now, and the draws
+        // that follow too.
+        if !dynamicInside(rect,s.area) { s.kept=Rect {}; return (.None,true) }
+        if s.below is .Some(t) { dynamicView(s,t,rect) }
+        (s.below,false)
+    }
+    if out { dynamicCopy() }
+    target
+}
+// After such a draw: the rectangle of the camera again.
+fn dynamicBack() {
+    if stateRoot(DYNAMIC_SLOT)==0 { return }
+    dynamicState().edit { s => if s.now is .Some(t) { dynamicView(s,t,s.area) } }
+}
+fn dynamicCopyOf(mut s: DynamicState, source: three.RenderTarget, graded: bool) -> DynamicCopy {
+    let i=s.used
+    s.used+=1
+    for k: u64 in 0..s.copies.len() { if s.copies[k].slot==i && s.copies[k].source==source { return s.copies[k] } }
+    let part=tsl.uniform(three.Vector4.new(1.0,1.0,1.0,1.0))
+    // The rows of a target start at the top. The limit keeps the filter out of the unused part.
+    let at=tsl.vec2(tsl.uv().x(),tsl.float(1.0f64).sub(tsl.uv().y())).mul(part.xy()).min(part.zw())
+    let color=tsl.texture(source.texture(),at).xyz()
+    let material=three.MeshBasicNodeMaterial.new()
+    material.setColorNode(.Some(if graded { tsl.sRGBTransferEOTF(color) } else { color }))
+    material.setDepthTest(false)
+    material.setDepthWrite(false)
+    material.setFog(false)
+    let scene=three.Scene.new()
+    let _=scene.add(three.Mesh.new(three.PlaneGeometry.new(2.0,2.0),.Some(material)))
+    let copy=DynamicCopy { slot: i, scene, material, part, source }
+    s.copies.push(copy)
+    copy
+}
+// The end of a camera of dynamicBegin: its picture goes to the screen.
+fn dynamicCopy() {
+    let screen=renderSize(RenderTexture {})
+    ThreeBlood.renderer().edit { r =>
+        dynamicState().edit { s =>
+            let source=s.now ?? return
+            let graded=s.now==s.graded
+            s.now=.None
+            r.setRenderTarget(.None)
+            if graded {
+                r.setOutputRenderTarget(.None)
+                r.setSize(screen.x.to_f64(),screen.y.to_f64())
+            }
+            let copy=dynamicCopyOf(mut s,source,graded)
+            let width=source.width().to_f32()
+            let height=source.height().to_f32()
+            copy.part.setValue(three.Vector4.new((s.size.x/width).to_f64(),(s.size.y/height).to_f64(),((s.size.x-0.5)/width).to_f64(),((s.size.y-0.5)/height).to_f64()))
+            r.setViewport(s.area.x.to_f64(),(screen.y-s.area.yMax()).to_f64(),s.area.width.to_f64(),s.area.height.to_f64())
+            let clear=r.autoClear
+            r.autoClear=s.fresh
+            if s.fresh {
+                r.autoClearColor=true
+                r.autoClearDepth=true
+                r.autoClearStencil=true
+                r.setClearColor(0u32,1.0)
+            }
+            s.fresh=false
+            s.final=graded
+            let lens=s.lens ?? three.OrthographicCamera.new(-1.0,1.0,1.0,-1.0,-1.0,1.0)
+            s.lens=.Some(lens)
+            dynamicToned(mut r,graded,copy.scene,lens)
+            r.autoClear=clear
+        }
+    }
+}
+// A picture in the colors of the display gets no second tone mapping.
+fn dynamicToned(mut r: three.WebGPURenderer, final: bool, scene: three.Object3D, lens: three.Object3D) {
+    let tone=r.toneMapping
+    let dither=r.dithering
+    if final { r.toneMapping=three.NoToneMapping; r.dithering=false }
+    r.render(scene,lens)
+    r.toneMapping=tone
+    r.dithering=dither
+}
+// The UI of the screen, after the copies.
+fn dynamicOverlay() {
+    let final=stateRoot(DYNAMIC_SLOT)!=0 && (dynamicState().edit { s => s.final })
+    if !final { canvasOverlay(); return }
+    let (tone,dither)=ThreeBlood.renderer().edit { r =>
+        let before=(r.toneMapping,r.dithering)
+        r.toneMapping=three.NoToneMapping
+        r.dithering=false
+        before
+    }
+    canvasOverlay()
+    ThreeBlood.renderer().edit { r => r.toneMapping=tone; r.dithering=dither }
+}
+
+// ---- the automatic form ----
+
+struct AdaptiveScaler {
+    name: str = "Base Scaler"
+    enabled: bool = false
+    scale: f32 = -1.0f32
+    impact: UnityEngine.AdaptivePerformance.ScalerVisualImpact = UnityEngine.AdaptivePerformance.ScalerVisualImpact.Low
+    target: i32 = UnityEngine.AdaptivePerformance.ScalerTarget.CPU
+    maxLevel: i32 = 1
+    minBound: f32 = -1.0f32
+    maxBound: f32 = -1.0f32
+    level: i32 = 0
+    forced: i32 = -1
+    // The frames and the time since the last change.
+    frames: i32 = 0
+    changed: f64 = 0.0
+    // After a step down: the level and the graphics card time before it. It goes back when the step did not help.
+    testing: bool = false
+    back: i32 = 0
+    before: f64 = 0.0
+    // After a step up: a step down that follows soon shows that it was wrong.
+    raised: bool = false
+    // The seconds without a change after a wrong step. Each wrong step doubles them.
+    pause: f64 = 2.0
+    until: f64 = 0.0
+}
+// The averages of frameTimingSummary hold the 32 latest frames, and a time of the graphics card comes some frames late.
+priv const ADAPTIVE_FRAMES: i32 = 38
+// A step down aims at 90% of the goal, and a step up needs 85%. The space between them stops a change back and forth.
+priv const ADAPTIVE_DOWN: f64 = 0.9
+priv const ADAPTIVE_UP: f64 = 0.85
+
+fn adaptiveScale(a: AdaptiveScaler, level: i32) -> f32 {
+    dynamicFactor(a.maxBound-(a.maxBound-a.minBound)*level.to_f32()/std.num.max(a.maxLevel,1).to_f32())
+}
+fn adaptiveFrame(scaler: std.web.Ref<AdaptiveScaler>) {
+    FrameTimingManager.CaptureFrameTimings()
+    let sum=frameTimingSummary()
+    let goal=frameTimingGoal()
+    let gpu=frameTimingLimit()==UnityEngine.AdaptivePerformance.PerformanceBottleneck.GPU
+    let now=Time.unscaledTimeAsDouble()
+    scaler.edit { a =>
+        a.frames+=1
+        let next=a.level
+        // While a load changes, the average says nothing about the frames that come.
+        let steady=(sum.currentGpu-sum.averageGpu).abs()<=sum.averageGpu*0.25
+        if a.forced>=0 { next=a.forced }
+        // Without a goal or a time of the graphics card there is nothing to reach.
+        else if a.frames>=ADAPTIVE_FRAMES && goal>0.0 && sum.averageGpu>0.0 && steady { next=adaptiveLevel(mut a,sum.averageGpu,goal,gpu,now) }
+        next=std.num.min(next,a.maxLevel)
+        let scale=adaptiveScale(a,next)
+        if next!=a.level { a.frames=0; a.changed=now }
+        if next!=a.level || scale!=a.scale { ScalableBufferManager.ResizeBuffers(scale,scale) }
+        a.level=next
+        a.scale=scale
+    }
+}
+fn adaptiveWrong(mut a: AdaptiveScaler) { a.pause=std.num.min(a.pause*2.0,64.0) }
+// The level for a frame whose graphics card time follows the number of pixels.
+fn adaptiveLevel(mut a: AdaptiveScaler, time: f64, goal: f64, gpu: bool, now: f64) -> i32 {
+    if a.testing {
+        a.testing=false
+        if time>a.before*0.95 {
+            adaptiveWrong(mut a)
+            a.until=now+a.pause
+            a.raised=false
+            return a.back
+        }
+    }
+    let here=adaptiveScale(a,a.level).to_f64()
+    if gpu {
+        if a.level>=a.maxLevel || now<a.until { return a.level }
+        if a.raised && now-a.changed<10.0 { adaptiveWrong(mut a) }
+        a.raised=false
+        let next=a.level+1
+        while next<a.maxLevel {
+            let scale=adaptiveScale(a,next).to_f64()/here
+            if time*scale*scale<=goal*ADAPTIVE_DOWN { break }
+            next+=1
+        }
+        a.testing=true
+        a.back=a.level
+        a.before=time
+        return next
+    }
+    if now-a.changed<a.pause { return a.level }
+    for next: i32 in 0..a.level {
+        let scale=adaptiveScale(a,next).to_f64()/here
+        if time*scale*scale<=goal*ADAPTIVE_UP { a.raised=true; return next }
+    }
+    a.level
+}
+fn adaptiveEnable(id: u64, value: bool) {
+    dynamicStart()
+    let was=dynamicState().edit { s => s.scaler }
+    std.web.Ref.from_id<AdaptiveScaler>(id).edit { a =>
+        a.enabled=value
+        // The values of the settings of a new project.
+        if value && a.minBound<0.0 && a.maxBound<0.0 {
+            a.minBound=0.5
+            a.maxBound=1.0
+            if a.maxLevel<=1 { a.maxLevel=9 }
+        }
+    }
+    if value { dynamicState().edit { s => s.scaler=id } }
+    else if was==id {
+        dynamicState().edit { s => s.scaler=0 }
+        std.web.Ref.from_id<AdaptiveScaler>(id).edit { a => a.level=0; a.testing=false; a.raised=false }
+        ScalableBufferManager.ResizeBuffers(1.0,1.0)
+    }
+}
+
+namespace UnityEngine.AdaptivePerformance
+
+@derive(Copy,Eq) pub enum ScalerVisualImpact { Low, Medium, High }
+pub struct ScalerTarget {}
+pub const ScalerTarget.CPU:i32=1
+pub const ScalerTarget.GPU:i32=2
+pub const ScalerTarget.FillRate:i32=4
+
+// Lowers and raises the scale of ScalableBufferManager while it is enabled. The engine has one automatic scale: the scaler
+// that was enabled last sets it.
+@derive(Copy,Eq) pub struct AdaptivePerformanceScaler { id:u64 }
+@derive(Copy,Eq) pub struct AdaptiveResolution { id:u64 }
+pub fn AdaptiveResolution.new() -> AdaptiveResolution { AdaptiveResolution { id:std.web.Ref.new(UnityEngine.AdaptiveScaler {}).id() } }
+fn AdaptivePerformanceScaler.row(s:AdaptivePerformanceScaler) -> std.web.Ref<UnityEngine.AdaptiveScaler> { std.web.Ref.from_id<UnityEngine.AdaptiveScaler>(s.id) }
+pub fn AdaptivePerformanceScaler.Name(s:AdaptivePerformanceScaler) -> str { s.row().edit { a => a.name.clone() } }
+pub fn AdaptivePerformanceScaler.setName(s:AdaptivePerformanceScaler,value:str) { s.row().edit { a => a.name=value.clone() } }
+pub fn AdaptivePerformanceScaler.Enabled(s:AdaptivePerformanceScaler) -> bool { s.row().edit { a => a.enabled } }
+pub fn AdaptivePerformanceScaler.setEnabled(s:AdaptivePerformanceScaler,value:bool) { UnityEngine.adaptiveEnable(s.id,value) }
+pub fn AdaptivePerformanceScaler.Scale(s:AdaptivePerformanceScaler) -> f32 { s.row().edit { a => a.scale } }
+pub fn AdaptivePerformanceScaler.setScale(s:AdaptivePerformanceScaler,value:f32) { s.row().edit { a => a.scale=value } }
+pub fn AdaptivePerformanceScaler.VisualImpact(s:AdaptivePerformanceScaler) -> ScalerVisualImpact { s.row().edit { a => a.impact } }
+pub fn AdaptivePerformanceScaler.setVisualImpact(s:AdaptivePerformanceScaler,value:ScalerVisualImpact) { s.row().edit { a => a.impact=value } }
+pub fn AdaptivePerformanceScaler.Target(s:AdaptivePerformanceScaler) -> i32 { s.row().edit { a => a.target } }
+pub fn AdaptivePerformanceScaler.setTarget(s:AdaptivePerformanceScaler,value:i32) { s.row().edit { a => a.target=value } }
+pub fn AdaptivePerformanceScaler.MaxLevel(s:AdaptivePerformanceScaler) -> i32 { s.row().edit { a => a.maxLevel } }
+pub fn AdaptivePerformanceScaler.setMaxLevel(s:AdaptivePerformanceScaler,value:i32) { s.row().edit { a => a.maxLevel=value } }
+pub fn AdaptivePerformanceScaler.MinBound(s:AdaptivePerformanceScaler) -> f32 { s.row().edit { a => a.minBound } }
+pub fn AdaptivePerformanceScaler.setMinBound(s:AdaptivePerformanceScaler,value:f32) { s.row().edit { a => a.minBound=value } }
+pub fn AdaptivePerformanceScaler.MaxBound(s:AdaptivePerformanceScaler) -> f32 { s.row().edit { a => a.maxBound } }
+pub fn AdaptivePerformanceScaler.setMaxBound(s:AdaptivePerformanceScaler,value:f32) { s.row().edit { a => a.maxBound=value } }
+pub fn AdaptivePerformanceScaler.CurrentLevel(s:AdaptivePerformanceScaler) -> i32 { s.row().edit { a => a.level } }
+pub fn AdaptivePerformanceScaler.OverrideLevel(s:AdaptivePerformanceScaler) -> i32 { s.row().edit { a => a.forced } }
+pub fn AdaptivePerformanceScaler.setOverrideLevel(s:AdaptivePerformanceScaler,value:i32) { s.row().edit { a => a.forced=value } }
+pub fn AdaptivePerformanceScaler.IsMaxLevel(s:AdaptivePerformanceScaler) -> bool { s.row().edit { a => a.level==a.maxLevel } }
+pub fn AdaptivePerformanceScaler.NotLeveled(s:AdaptivePerformanceScaler) -> bool { s.CurrentLevel()==0 }

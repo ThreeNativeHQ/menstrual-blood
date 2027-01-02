@@ -18,8 +18,28 @@ const STRESS: i32 = 6
 const CHARACTERS: i32 = 7
 const PARTICLES: i32 = 8
 const AGENTS: i32 = 9
-// 10 is the sample game.
-const INTERFACE: i32 = 11
+// PRD-042 phase 1: the dense field of imported models, the stress scene with quarter characters, and 500 copies
+// of one model with and without levels of detail.
+const DENSE: i32 = 10
+const DENSE_FAR: i32 = 11
+const DENSE_QUARTER: i32 = 12
+const STRESS_QUARTER: i32 = 13
+const COPIES: i32 = 14
+const COPIES_LEVELS: i32 = 15
+// 10 is the sample game in tools/speed-gate. 10 to 15 are the cases of PRD-042 here.
+const INTERFACE: i32 = 16
+// The vertical half angle of the 60 degree camera, and the horizontal one for a 16:9 screen.
+const TAN_HALF: f32 = 0.57735027f32
+const TAN_HALF_WIDE: f32 = 1.0264004f32
+// The draw counts of the last frame that the renderer drew, after the render call and before the flush resets them.
+pub struct BenchStatics { draws: f64 = 0.0, triangles: f64 = 0.0, geometries: f64 = 0.0 }
+fn benchStats(c: Camera) {
+    let _ = c
+    let (draws, triangles, geometries) = ThreeBlood.renderer().edit { r => (r.info.render.drawCalls.to_f64(), r.info.render.triangles, r.info.memory.geometries.to_f64()) }
+    Bench.draws = draws
+    Bench.triangles = triangles
+    Bench.geometries = geometries
+}
 
 pub fn RuntimeInitializeOnLoadMethod() {
     QualitySettings.vSyncCount = 0
@@ -49,6 +69,10 @@ pub struct Bench {
     rocks: i32 = 0
     houses: i32 = 0
     props: i32 = 0
+    models: i32 = 0
+    near: i32 = 0
+    far: i32 = 0
+    copies: i32 = 0
     state: u32 = 4242
     // The radius, speed and phase of the path of each stress walker.
     walks: Vec<Vector3> = Vec.new()
@@ -84,7 +108,7 @@ fn Bench.Step(mut this: Bench) {
     }
     if kind == BOXES { Physics.Simulate(0.02f32) }
     if kind == CUBES { moveCubes(this, this.frame.to_f32() / 60.0f32) }
-    if kind == STRESS { pose(this, (Time.timeAsDouble - this.began).to_f32()) }
+    if kind == STRESS || kind == STRESS_QUARTER { pose(this, (Time.timeAsDouble - this.began).to_f32()) }
     if kind == AGENTS {
         for i: u64 in 0..this.agents.len() {
             let agent = this.agents[i]
@@ -135,7 +159,23 @@ fn Bench.Value(this: Bench, index: u32) -> f64 {
         return count.to_f64()
     }
     if kind == CUBES || kind == CHARACTERS { return this.items.len().to_f64() }
-    if kind == STRESS {
+    if kind == DENSE || kind == DENSE_FAR || kind == DENSE_QUARTER {
+        if index == 0 { return this.models.to_f64() }
+        if index == 1 { return this.near.to_f64() }
+        if index == 2 { return this.far.to_f64() }
+        if index == 3 { return Bench.draws }
+        if index == 4 { return Bench.triangles }
+        return Bench.geometries
+    }
+    if kind == COPIES || kind == COPIES_LEVELS {
+        if index == 0 { return this.copies.to_f64() }
+        if index == 1 { return Bench.draws }
+        if index == 2 { return Bench.triangles }
+        if index == 3 { return Bench.geometries }
+        if index == 4 { return if kind == COPIES_LEVELS { 2.0 } else { 1.0 } }
+        return this.state.to_f64()
+    }
+    if kind == STRESS || kind == STRESS_QUARTER {
         if index == 0 { return this.trees.to_f64() }
         if index == 1 { return this.rocks.to_f64() }
         if index == 2 { return this.houses.to_f64() }
@@ -304,12 +344,16 @@ fn build(kind: i32, auto: bool) {
     if kind == CUBES { cubes(mut driver) }
     if kind == INTERFACE { interface(mut driver) }
     if kind == BOXES { boxes(mut driver) }
-    if kind == STRESS { stressScene(mut driver) }
+    if kind == STRESS || kind == STRESS_QUARTER { stressScene(mut driver) }
+    if kind == DENSE || kind == DENSE_FAR || kind == DENSE_QUARTER { denseScene(mut driver) }
+    if kind == COPIES || kind == COPIES_LEVELS { copiesScene(mut driver) }
+    // The cases that exist keep the work they do on main, so the counts are installed for the new kinds only.
+    if kind >= DENSE && kind <= COPIES_LEVELS { ThreeBlood.onAfterRender(benchStats) }
     // 120 animated characters in a grid. One sun without shadows.
     if kind == CHARACTERS {
         let _ = camera(Vector3.new(0, 7, -15), Vector3.new(0, 0, -1))
         let _ = sun(LightShadows.None)
-        loadWalkers()
+        loadWalkers(kind)
     }
 }
 
@@ -382,13 +426,15 @@ fn boxes(mut driver: Bench) {
 
 // The walking mannequin of the stress scene. This engine has no prefab yet: the model is loaded and imported
 // once for each walker, under an object that the case moves. Each one starts at its own time of the clip.
-fn loadWalkers() { three.GLTFLoader.new().load("mannequin.glb", .Some(walkers)) }
+// STRESS_QUARTER is the same scene with the quarter model of bench/cases/simplify.mjs.
+fn walkerModel(kind: i32) -> str { if kind == STRESS_QUARTER { "mannequin-q.glb" } else { "mannequin.glb" } }
+fn loadWalkers(kind: i32) { three.GLTFLoader.new().load(walkerModel(kind), .Some(walkers)) }
 
 fn walkers(model: three.GLTF) {
     let driver = bench()
     // A picture of the stress scene starts at a later time of the clip.
     let clip = three.AnimationClip.findByName(model, "Walk_Loop") ?? return
-    let shift: f64 = if driver.kind == STRESS { -driver.began / clip.duration() } else { 0.0 }
+    let shift: f64 = if driver.kind == STRESS || driver.kind == STRESS_QUARTER { -driver.began / clip.duration() } else { 0.0 }
     // The two materials of the model, as the Unity import makes them: ImportRig keeps the glTF materials, and
     // the lights of this engine do not reach those (PRD-011).
     let coat = look(Color.new(0.8f32, 0.8f32, 0.8f32).gamma, 0.35f32)
@@ -407,7 +453,7 @@ fn walkers(model: three.GLTF) {
         }
         driver.items.push(walker)
     }
-    if driver.kind == STRESS { pose(driver, (Time.timeAsDouble - driver.began).to_f32()) }
+    if driver.kind == STRESS || driver.kind == STRESS_QUARTER { pose(driver, (Time.timeAsDouble - driver.began).to_f32()) }
 }
 
 // The stress scene, ported from Stress.cs.
@@ -557,7 +603,7 @@ fn stressScene(mut driver: Bench) {
     // Harness: the host gives the time of a picture only to the engine below the Unity API.
     driver.began = -three.time() / 1000.0
     pose(driver, (-driver.began).to_f32())
-    loadWalkers()
+    loadWalkers(driver.kind)
 }
 
 // The walkers on their circles and the orbit camera.
@@ -576,9 +622,128 @@ fn orbit(camera: Transform, time: f32) {
     camera.LookAt(Vector3.new(0, 2, 0))
 }
 
+// Scene A of PRD-042 phase 1: 2,000 imported trees and rocks in front of a camera that looks over the field, in four
+// models of 5,000 to 20,000 triangles loaded with Resources.Load. The variants differ only in the mesh that each
+// model draws: DENSE has all full, DENSE_QUARTER has all at a quarter of the triangles, and DENSE_FAR has the
+// quarter model behind the distance where the model is an eighth of the screen height.
+fn denseHeight(size: Vector3, scale: Vector3, rotation: Quaternion) -> f32 {
+    let x = rotation * Vector3.new(scale.x, 0, 0)
+    let y = rotation * Vector3.new(0, scale.y, 0)
+    let z = rotation * Vector3.new(0, 0, scale.z)
+    size.x * Mathf.Abs(x.y) + size.y * Mathf.Abs(y.y) + size.z * Mathf.Abs(z.y)
+}
+
+fn denseScene(mut driver: Bench) {
+    let kind = driver.kind
+    let allQuarter = kind == DENSE_QUARTER
+    let byDistance = kind == DENSE_FAR
+    let cam = camera(Vector3.new(0, 14, -40), Vector3.new(0, 3, 30))
+    driver.camera = cam
+    let camPos = cam.position
+    let forward = cam.forward
+    QualitySettings.shadowDistance = 160
+    QualitySettings.shadowCascades = 4
+    QualitySettings.shadowCascade4Split = Vector3.new(0.1, 0.3, 0.6)
+    let light = sun(LightShadows.Soft)
+    light.shadowCustomResolution = 4096
+    let ground = solid("ground", cubeMesh(), look(hex(0x5d6b3a), 0.95f32), false)
+    ground.transform.position = Vector3.new(0, -0.5f32, 60)
+    ground.transform.localScale = Vector3.new(600, 1, 600)
+
+    let names: Vec<str> = ["models/tree0", "models/tree1", "models/rock0", "models/rock1"]
+    let quarters: Vec<str> = ["models/tree0_q", "models/tree1_q", "models/rock0_q", "models/rock1_q"]
+    let full: Vec<GameObject> = Vec.new()
+    let quarter: Vec<GameObject> = Vec.new()
+    let sizes: Vec<Vector3> = Vec.new()
+    for i: u64 in 0..4 {
+        full.push(Resources.Load<GameObject>(names[i]))
+        quarter.push(Resources.Load<GameObject>(quarters[i]))
+        sizes.push(full[i].GetComponentInChildren<MeshFilter>(true).sharedMesh().bounds.size)
+    }
+    for i: i32 in 0..2000 {
+        let model = i % 4
+        let a = driver.Next()
+        let b = driver.Next()
+        let yaw = driver.Next() * 360.0f32
+        let tiltX = (driver.Next() - 0.5f32) * 40.0f32
+        let tiltZ = (driver.Next() - 0.5f32) * 40.0f32
+        let gain = driver.Next()
+        // Distances from 22 m to 250 m, spread across the width of the view. The camera looks 8.9 degrees down.
+        let z = -20.0f32 + a * 230.0f32
+        let groundDepth = Vector3.Dot(Vector3.new(0, 0, z) - camPos, forward)
+        let x = (b * 2.0f32 - 1.0f32) * 0.9f32 * TAN_HALF_WIDE * groundDepth
+        let tree = model < 2
+        let scale = if tree { 0.8f32 + gain * 0.5f32 } else { 0.7f32 + gain * 0.9f32 }
+        let rotation = if tree { Quaternion.Euler(0, -yaw, 0) } else { Quaternion.Euler(tiltX, -yaw, tiltZ) }
+        let height = denseHeight(sizes[model.to_u64()], Vector3.one * scale, rotation)
+        let position = Vector3.new(x, if tree { 0.0f32 } else { height * 0.3f32 }, z)
+        let center = Vector3.new(x, position.y + if tree { height * 0.5f32 } else { 0.0f32 }, z)
+        let depth = Vector3.Dot(center - camPos, forward)
+        // The model is an eighth of the screen height when 8 * height = 2 * depth * tan(fov / 2).
+        let far = 4.0f32 * height < depth * TAN_HALF
+        let useQuarter = allQuarter || (byDistance && far)
+        let clone = Object.Instantiate(if useQuarter { quarter[model.to_u64()] } else { full[model.to_u64()] }, position, rotation)
+        clone.transform.localScale = Vector3.one * scale
+        driver.models += 1
+        if useQuarter { driver.far += 1 } else { driver.near += 1 }
+    }
+}
+
+// 500 copies of one imported model at the same mixed distances, once on one shared mesh and once on a mesh with
+// two levels (lodCount, SetLods). Measures how many draws the copy of the whole geometry for each MeshFilter in
+// src/render/lod.blood costs.
+fn copiesScene(mut driver: Bench) {
+    let cam = camera(Vector3.new(0, 14, -40), Vector3.new(0, 3, 30))
+    driver.camera = cam
+    let camPos = cam.position
+    let forward = cam.forward
+    let _ = sun(LightShadows.Soft)
+    let prefab = Resources.Load<GameObject>("models/tree0")
+    let source = prefab.GetComponentInChildren<MeshFilter>(true).sharedMesh()
+    let material = prefab.GetComponentInChildren<MeshRenderer>(true).sharedMaterial()
+    let mesh = source
+    if driver.kind == COPIES_LEVELS {
+        let levelled = Mesh.new()
+        let vertices = source.vertices
+        let normals = source.normals
+        let triangles = source.triangles
+        levelled.vertices = vertices.view_of()
+        levelled.normals = normals.view_of()
+        levelled.triangles = triangles.view_of()
+        levelled.RecalculateBounds()
+        levelled.lodCount = 2
+        levelled.lodSelectionCurve = Mesh.LodSelectionCurve.new(1.0f32, 1.0f32)
+        let count = triangles.len().to_u32()
+        // Both levels draw the whole model, so the two variants draw the same triangles at every distance.
+        levelled.SetLods([MeshLodRange.new(0u32, count), MeshLodRange.new(0u32, count)], 0)
+        mesh = levelled
+    }
+    for i: i32 in 0..500 {
+        let a = driver.Next()
+        let b = driver.Next()
+        let yaw = driver.Next() * 360.0f32
+        let gain = driver.Next()
+        let z = -20.0f32 + a * 230.0f32
+        let depth = Vector3.Dot(Vector3.new(0, 0, z) - camPos, forward)
+        let x = (b * 2.0f32 - 1.0f32) * 0.9f32 * TAN_HALF_WIDE * depth
+        let item = solid("copy", mesh, material, true)
+        item.transform.position = Vector3.new(x, 0, z)
+        item.transform.rotation = Quaternion.Euler(0, -yaw, 0)
+        item.transform.localScale = Vector3.one * (0.8f32 + gain * 0.5f32)
+        driver.copies += 1
+    }
+}
+
 // The harness of the drivers that can call an export: harness.entry exports these.
 fn bench() -> Bench { GameObject.Find("Bench").GetComponent<Bench>() }
-pub fn benchBuild(kind: u32) { build(kind.to_i32(), false) }
+// Resources.Load gives its model only after the player has read the files of assets/Resources, and a component needs
+// the registration that RuntimeInitializeOnLoadMethod makes. So a driver that calls bench_build before that gets 0
+// and calls again in a later frame; 1 means that the scene is built.
+pub fn benchBuild(kind: u32) -> i32 {
+    if UnityEngine.assetsPending() { return 0 }
+    build(kind.to_i32(), false)
+    1
+}
 pub fn benchStep() { bench().Step() }
 pub fn benchValue(index: u32) -> f64 { bench().Value(index) }
 // For a driver that serves no files: the bytes of mannequin.glb.
