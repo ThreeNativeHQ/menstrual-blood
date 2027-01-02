@@ -20,13 +20,13 @@ const run = (seconds, ...mode) => new Promise(done => {
   child.on('exit', done)
 })
 try {
-  // Six picture runs of 0.5 s start 0.25 s apart, so there is no gap between them.
+  // Six picture runs of 0.5 s start 0.15 s apart, so more than two are there at a time and there is no gap between them.
   const start = Date.now(), jobs = []
-  for (let i = 0; i < 6; i++) { jobs.push(run(0.5, '-s')); if (i === 1) jobs.push(run(0.1)); await sleep(250) }
+  for (let i = 0; i < 6; i++) { jobs.push(run(0.5, '-s')); if (i === 1) jobs.push(run(0.1)); await sleep(150) }
   await Promise.all(jobs)
-  assert(overlap >= 2, 'picture runs share the lock')
+  assert.equal(overlap, 2, 'two picture runs share the lock, and no more')
   assert(alone - start < 1300, `the speed run waited ${alone - start} ms`)
-  console.log(`the speed run waited ${alone - start - 250} ms with a constant stream of picture runs`)
+  console.log(`the speed run waited ${alone - start - 150} ms with a constant stream of picture runs`)
   // A job that holds the lock starts a program that asks for it again, while a speed run waits in between.
   const nested = spawn('tools/gpu-lock', ['-s', 'sh', '-c', 'sleep 0.3; tools/gpu-lock -s true; exit $?'], { env, detached: true })
   const done = new Promise(end => nested.on('exit', end))

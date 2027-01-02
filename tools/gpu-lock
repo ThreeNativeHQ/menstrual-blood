@@ -1,6 +1,8 @@
 #!/bin/bash
 # tools/gpu-lock [-s] <command...>   Runs a command with the graphics card lock of this PC: -s for pictures, without it for speed numbers.
 # flock alone lets new shared holders pass a waiting speed run for ever. A speed run holds the gate while it waits, so later runs line up behind it.
+# At most two shared runs at a time, and a new one starts only with 120 MiB free in the 256 MiB window of the card (BAR1).
+# On 2027-01-01 about ten shared runs used up that window, and the PC froze.
 set -eu
 lock=${GPU_LOCK:-/tmp/threeblood-gpu.lock}
 mode=-x
@@ -10,6 +12,14 @@ if [ "$1" = -s ]; then mode=-s; shift; fi
 export GPU_LOCK_HELD=$lock
 exec 8>> "${lock%.lock}.gate" 9>> "$lock"
 flock 8
+# Who waits for a place holds the gate, so the order stays.
+if [ $mode = -s ]; then
+  exec 5>> "${lock%.lock}.slot1" 6>> "${lock%.lock}.slot2"
+  until flock -n 5 || flock -n 6; do sleep 0.3; done
+  while free=$(timeout 5 nvidia-smi -q -d MEMORY 2>/dev/null | awk '/BAR1/{b=1} b&&/Free/{print $3;exit}') && [ "${free:-999}" -lt 120 ]; do
+    echo "gpu-lock: $free MiB free in BAR1, wait for 120" >&2; sleep 5
+  done
+fi
 flock $mode 9
 [ $mode = -x ] || exec 8>&-
 exec "$@"
