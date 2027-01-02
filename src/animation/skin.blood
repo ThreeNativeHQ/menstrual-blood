@@ -28,6 +28,8 @@ struct AnimSkin {
 }
 
 pub fn SkinnedMeshRenderer.setSharedMesh(r:SkinnedMeshRenderer,value:Mesh) {
+    // A loaded character leaves its levels when a script gives it a mesh (src/render/lod.blood).
+    renderLevelsChanged()
     r.record().edit { d =>
         d.imported=false
         d.dirty=true

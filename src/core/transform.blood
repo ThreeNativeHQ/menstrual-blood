@@ -252,8 +252,12 @@ pub fn Transform.setLocalScale(t:Transform,value:Vector3) {
     let base=translations()
     let at=addressOf(t,base)
     let row=basisRow(base,t.id)
+    let old=std.web.load<Vector3>(row+16)
+    if old.x==value.x && old.y==value.y && old.z==value.z { return }
     std.web.store<Vector3>(row+16,value)
     setBasis(base,at,std.web.load<Quaternion>(row),value)
+    // Another scale changes the level of the meshes below it, also without a move (src/render/lod.blood).
+    renderLevelsChanged()
 }
 @derive(Copy,Eq) pub enum Space { World, r#Self }
 fn add(a:Vector3,b:Vector3) -> Vector3 { vec(a.x+b.x,a.y+b.y,a.z+b.z) }

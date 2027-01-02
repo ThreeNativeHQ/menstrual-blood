@@ -438,6 +438,16 @@ export async function clones() {
             assert.deepEqual(logs, ['character clone made', 'tracked 4', 'sprite clone made', 'tracked 6', 'tracked 4', 'levels pass done'])
             // The clone of a loaded character draws nothing, before PRD-042 too: this part only checks that the app goes on.
             assert.ok(drawn[1] > drawn[0] && drawn[3] >= drawn[2] + 4, `the character, then the sprite and its clone: ${drawn.join(', ')}`)
+            // The level check is skipped while nothing moves: each character alone, the others stay.
+            const t104 = await until(104), t110 = await until(110)
+            const alone = {}
+            for (const [name, n] of Object.entries({ near: 115, mover: 120, grower: 125, big: 130, hidden: 135, far: 140 })) alone[name] = t110 - await until(n)
+            console.log(`clones: near ${alone.near}, mover ${alone.mover}, grower ${alone.grower}, big ${alone.big}, hidden ${alone.hidden}, far ${alone.far} triangles; ${t104} at frame 104, ${t110} at frame 110`)
+            assert.ok(alone.near > 0 && alone.big > 0 && alone.far > 0, `each character draws triangles: ${JSON.stringify(alone)}`)
+            assert.equal(alone.mover, alone.near, 'a character that moves slowly from 3 units to 2 units has the level of one at 2 units')
+            assert.equal(alone.grower, alone.big, 'a character that grows two times in place has the level of its new size')
+            assert.equal(alone.hidden, alone.far, 'a character that appears has the level of its place')
+            assert.equal(t104, t110, 'the level of the grown and of the shown character is there within 4 frames')
             assert.deepEqual(await page.evaluate(() => window.gpu.errors.slice(0, 3)), [])
         }, async page => {
             page.on('console', m => { if (/clone made|^tracked|pass done/.test(m.text())) logs.push(m.text()) })

@@ -112,10 +112,13 @@ fn renderLODVisible(r:Renderer,visible:bool) {
     if !alive(r.id) { return }
     let g=Component { id:r.id }.gameObject()
     let show=visible && !r.forceRenderingOff() && r.enabled() && g.activeInHierarchy()
+    let shown=false
     world().edit { w =>
         if w.poses[poseIndex(w,g.id)].instance is .Some(entry) { if entry.group==0 { entry.batch.setVisibleAt(entry.index,show) } }
-        if w.poses[poseIndex(w,g.id)].mesh is .Some(node) { if node.visible()!=show { node.setVisible(show); recheckObject(mut w,g.id) } }
+        if w.poses[poseIndex(w,g.id)].mesh is .Some(node) { if node.visible()!=show { node.setVisible(show); recheckObject(mut w,g.id); shown=true } }
     }
+    // A character that a LODGroup shows or hides is looked at again by the level pass.
+    if shown { renderLevelsChanged() }
 }
 fn renderLODs(c:Camera) {
     renderMeshLevels(c)
@@ -192,6 +195,14 @@ struct RenderMeshLevel {
     level:i32=-1
     stamp:u32=0
     geometry:u32=0
+    // A loaded character: the rig root that moves with it, the camera position and the root position at its last
+    // check, 2% of the distance between them there, and whether its mesh has levels of a script (never skipped).
+    // While the camera and the root together moved no further than `band` since then, the check is skipped.
+    root:u64=0
+    view:Vector3=Vector3 {}
+    at:Vector3=Vector3 {}
+    band:f32=0.0
+    script:bool=false
 }
 // Something that a level depends on changed: the next level pass looks at all entries.
 fn renderLevelsChanged() { renderState().edit { s => s.levelsChanged=true } }
@@ -204,8 +215,11 @@ fn renderTrackFilter(f:MeshFilter) {
     }
 }
 fn renderTrackSkin(renderer:u64,object:u64) {
+    // The rig root of the holder: the world update keeps its position current (its node is drawn), so the check can
+    // read it without the matrix of the holder, which is no drawn node.
+    let root=GameObject { id:object }.transform().parent().id
     renderState().edit { s =>
-        s.meshLevels.push(RenderMeshLevel { filter:MeshFilter { id:renderer },skin:true,object })
+        s.meshLevels.push(RenderMeshLevel { filter:MeshFilter { id:renderer },skin:true,object,root })
         s.levelsChanged=true
     }
 }
@@ -315,25 +329,35 @@ fn renderMeshLevels(c:Camera) {
     if (renderState().edit { s => s.meshLevels.len()==0 }) { return }
     let view=renderLevelView(c)
     let i=renderTrackedFilters()
-    // ponytail: with more than 256 entries, a pass looks at a quarter of them, so an object changes its level at
+    // ponytail: with more than 64 entries, a pass looks at a quarter of them, so an object changes its level at
     // most 3 frames late. Each change that the engine sees, and a cut of the camera, looks at all of them. Raise
-    // the limit of 256, or keep what can move, if 3 frames show.
-    let turn=renderState().edit { s =>
+    // the limit of 64, or keep what can move, if 3 frames show.
+    let (turn, changed)=renderState().edit { s =>
         s.levelPass+=1
         // A cut: another camera (so each of two cameras looks at all), another projection, or a move of more than
         // 1 unit since the last pass. A turn alone selects the same levels.
-        let all=s.levelsChanged || s.meshLevels.len()<=256 || s.levelCamera!=c.id ||
+        let changed=s.levelsChanged || s.levelCamera!=c.id ||
             view.pixels!=s.levelView.pixels || view.orthographic!=s.levelView.orthographic || Vector3.Distance(view.position,s.levelView.position)>1.0f32
+        let all=changed || s.meshLevels.len()<=64
         s.levelsChanged=false
         s.levelCamera=c.id
         s.levelView=view
-        if all { 4u64 } else { s.levelPass%4 }
+        (if all { 4u64 } else { s.levelPass%4 }, changed)
     }
     while i>0 {
         i-=1
         if turn<4 && i%4!=turn { continue }
         let entry=renderState().edit { s => s.meshLevels[i] }
         let f=entry.filter
+        // A loaded character keeps its level while the camera and its rig root together moved no further than 2%
+        // of the distance between them at its last check: a level only changes with that distance, and one that is
+        // not within 2% of a boundary stays. Changes without a move call renderLevelsChanged: another scale, an
+        // enabled object or renderer, another shared mesh, a LODGroup that shows or hides it. A cut of the camera
+        // looks at all entries (changed, turn 4). A mesh with levels of a script is looked at every time.
+        let at=if entry.skin && entry.root!=0 { Transform { id:entry.root }.position() } else { Vector3 {} }
+        if !changed && entry.skin && entry.root!=0 && !entry.script && entry.mesh is .Some(_) {
+            if Vector3.Distance(view.position,entry.view)+Vector3.Distance(at,entry.at)<=entry.band { continue }
+        }
         // The mesh of the filter now. .None without the filter, and for a filter without a mesh.
         let now:Option<Mesh> = .None
         // The node of a loaded character, which is no node of its object.
@@ -400,7 +424,16 @@ fn renderMeshLevels(c:Camera) {
             level=if plan.lodCount>1 { renderScriptLevel(c,r,plan) }
                 else if r.forceMeshLod()<0 { renderInnerLevel(view,GameObject { id:entry.object }.transform(),plan) } else { 0i32 }
         }
-        if before==after && level==entry.level && plan.stamp==entry.stamp && node.1==entry.geometry { continue }
+        if before==after && level==entry.level && plan.stamp==entry.stamp && node.1==entry.geometry {
+            if entry.skin && entry.root!=0 {
+                renderState().edit { s =>
+                    let e=s.meshLevels[i]
+                    e.view=view.position; e.at=at; e.band=0.02f32*Vector3.Distance(view.position,at); e.script=plan.lodCount>1
+                    s.meshLevels[i]=e
+                }
+            }
+            continue
+        }
         // A hidden object of one submesh takes level 0, which sets the draw range of the mesh: when it appears, it can
         // wait up to 3 frames for its level.
         let next=if level<0 && plan.subs!=1 { mesh.geometry } else { meshLevelGeometry(mesh,std.num.max(level,0i32)) }
@@ -408,7 +441,7 @@ fn renderMeshLevels(c:Camera) {
         else { renderLevelGeometry(entry.object,next) }
         // Without a mesh node there is nothing to draw: the entry keeps 0, so the next pass leaves it.
         let id=if node.1==0u32 { 0u32 } else { next.id }
-        renderState().edit { s => s.meshLevels[i]=RenderMeshLevel { filter:f,skin:entry.skin,object:entry.object,mesh:.Some(mesh),renderer,level,stamp:plan.stamp,geometry:id } }
+        renderState().edit { s => s.meshLevels[i]=RenderMeshLevel { filter:f,skin:entry.skin,object:entry.object,root:entry.root,mesh:.Some(mesh),renderer,level,stamp:plan.stamp,geometry:id,view:view.position,at,band:0.02f32*Vector3.Distance(view.position,at),script:plan.lodCount>1 } }
     }
 }
 pub fn renderTrackedFilters() -> u64 { renderState().edit { s => s.meshLevels.len() } }
